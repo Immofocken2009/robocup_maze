@@ -268,6 +268,7 @@ CAM_SIZE = (320, 240)       # Bildgröße der Auswertung und der Webseite (Breit
 CAM_FPS = 15                # Bilder pro Sekunde der Kamera
 CAM_PUBLISH_S = 0.15        # höchstens so oft ein Bild an die Webseite (nur, wenn ein Browser zuschaut)
 CAM_JPEG_QUALITY = 70
+CAM_ROTATE_180 = True       # Kamera steht kopf eingebaut: Bild um 180° drehen (Spiegelung waagerecht und senkrecht, macht der ISP, kostet nichts)
 CAM_HFOV_DEG = 54.0         # horizontaler Bildwinkel (Winkel der Kanten zur Fahrtrichtung)
 CAM_DARK_LEVEL = 25         # mittlere Helligkeit (0-255) darunter: zu dunkel, keine Kantensuche
 CAM_GRAD_MIN = 18           # kleinster Helligkeitssprung (0-255), der als Kante zählt

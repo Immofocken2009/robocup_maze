@@ -631,7 +631,9 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
     Weiß mit +20 % Helligkeit zählt noch als Weiß, +40 % ist Silber.
 - **Kamera vorne** (entschieden 2026-11-18, Vorgabe Projektinhaber: zweite Kamera für die Orientierung, später kommt eine Pi AI Cam zur Wand
   für Opfer): **Camera Module v1 (OV5647)**, CSI, festes Fokus, ca. 54° x 41° (kein Weitwinkel; für den Toten Winkel an den Ecken wäre ein
-  Weitwinkelmodell, z.B. Module 3 Wide, besser). Zurzeit nur geradeaus gerichtet, spätere Montage: vorne mittig 8-12 cm hoch, 15-25° nach unten geneigt.
+  Weitwinkelmodell, z.B. Module 3 Wide, besser). Montage (Angabe Projektinhaber 2026-11-18): **4,5 cm hoch**, an der **vorderen Kante, 5 cm von der rechten Ecke nach links versetzt** (also ca. 4,75 cm rechts
+  von der Mittellinie des 19,5 cm breiten Roboters), zurzeit geradeaus gerichtet (Neigung nach unten noch offen), **kopfüber eingebaut: `CAM_ROTATE_180`**. Der seitliche Versatz
+  verschiebt alle Bildwinkel (Wand links wirkt weiter weg als rechts); bei der späteren Auswertung (Schrägstand, Kanten) einrechnen. Ursprünglicher Vorschlag: mittig 8-12 cm hoch, 15-25° nach unten geneigt.
   Bibliothek `picamera2` (apt `python3-picamera2`, bringt numpy und PIL mit). **Stufe 0: nur Anzeige, die Fahrsteuerung nutzt die Kamera nicht.**
   - `main.py` hält die Kamera offen (`CameraFeed`, eigener Thread, 320x240, `CAM_FPS` 15) und wertet jedes Bild aus (`vision/analysis.py`: senkrechte Kanten =
     Wandende/Ecke mit Winkel, Linien Boden/Wand per RANSAC, Bodenausschnitt vor dem Roboter, Bildbewegung, zu dunkel). Bild (JPEG, base64) und Auswertung
@@ -884,6 +886,15 @@ Quelle: [RCJ Rescue Maze Rules 2026](https://junior.robocup.org/wp-content/uploa
   alles als Text: `--text`
 
 ## Offene Fragen an den Projektinhaber
+
+**Befund Debug-Lauf 2026-11-18 15:13 (Kamera, 106,7 s, 16 Kacheln)**, ausgewertet mit 5 Haiku-Agenten (Entscheidung über die Behebung beim Projektinhaber): Er blieb nicht hängen, der Explorer
+brach selbst ab („Start nicht erreicht (keine Grenzkachel erreichbar)“, 374 s Restzeit ungenutzt). Ablauf: Rückkehr nach Norden in der linken Spalte, beim Ankommen auf „(-2,1)“ zeigten die Sensoren
+Wand vorne 4,6 cm, links 8 cm, rechts 33 cm, die Karte kannte diese Kachel aber vom ersten Besuch (t=44, Blick Süden) mit Wand rechts/Osten, offen links/Westen und Norden offen: **spiegelbildliche Muster**,
+also stimmen Position oder Karte nicht (passt zu Kachel (-2,2): Nordwand, Westwand, Osten offen). Wiederbesuche messen die Wände nicht (nur `explorer.resense`), er merkte es nicht, drehte nach Westen (BLOCKED, sofort Wand), zurück nach Norden:
+`forward()` meldet bei Wand unter `WALL_THRESHOLD_CM` vorne **ohne Fahrt** BLOCKED; zwei solche BLOCKED im Abstand von 0,24 s (gleiche Messung, keine neue Information) setzten die bekannt offene Kante (-2,1)-(-2,2) hart auf Wand und
+schnitten damit den einzigen Heimweg ab. Dazu: der Haltepunkt fällt auf 22 cm, sobald vorne plötzlich 71-78 cm gemessen werden (Wand weit weg durch eine Lücke): Fahrten endeten um 11 cm zu kurz und um 7,6 cm zu weit (t=42-50),
+Positionsfehler summieren sich. Kamera: 103 Bilder, 44 MB, nichts verworfen; Einzeichnung stimmt am Wandfuß/Profil, Fehlalarme an Aufklebern, Spiegelungen, dunklen Flecken; in 4,5 cm Höhe sieht sie fast nur Wandflächen.
+Farbsensor weiterhin nicht kalibriert (alle Böden „normal“).
 
 **Fehlerfunde aus der Durchsicht am 2026-11-16**, noch offen (Behebung ändert Verhalten; Entscheidung Projektinhaber):
 - `RealRobot.drive_cm`: `front_free_cm` wird um `+ cm` verändert, müsste aber `− cm` sein (vorwärts fahren verbraucht freien Raum

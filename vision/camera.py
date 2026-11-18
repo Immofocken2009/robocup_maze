@@ -31,18 +31,22 @@ class PiCameraSource:
     Auswertung, groß = RGB-Feld in Aufzeichnungsgröße, nur wenn verlangt (sonst None)."""
 
     def __init__(self, size=None, fps=None):
+        from libcamera import Transform
         from picamera2 import Picamera2         # fehlt die Bibliothek, schlägt es hier fehl (ImportError)
         size = tuple(size or config.CAM_SIZE)
         rec = record_settings()
         big = rec[0] if rec and tuple(rec[0]) != size else None
         self.cam = Picamera2()
         controls = {"FrameRate": float(fps or config.CAM_FPS)}
+        transform = Transform(hflip=True, vflip=True) if config.CAM_ROTATE_180 else Transform()
         # "BGR888" legt die Bytes je Pixel als [R, G, B] ab (picamera2 benennt die Formate nach der Speicherordnung)
         if big:     # zwei Ströme: klein für die Auswertung (vom ISP geliefert, fast gratis), groß nur für die Aufzeichnung
             cfg = self.cam.create_video_configuration(main={"size": big, "format": "BGR888"},
-                                                      lores={"size": size, "format": "BGR888"}, controls=controls)
+                                                      lores={"size": size, "format": "BGR888"}, controls=controls,
+                                                      transform=transform)
         else:
-            cfg = self.cam.create_video_configuration(main={"size": size, "format": "BGR888"}, controls=controls)
+            cfg = self.cam.create_video_configuration(main={"size": size, "format": "BGR888"}, controls=controls,
+                                                      transform=transform)
         self.two_streams = bool(big)
         self.cam.configure(cfg)
         self.cam.start()
