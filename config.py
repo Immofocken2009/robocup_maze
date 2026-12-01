@@ -169,6 +169,8 @@ CONTACT_MAX_TRIES = 2           # so oft je Fahrt zurücksetzen (zwei Rückzüge
                                 # dieselbe Linie nochmal)
 RETRY_FIRST_TURN = -1           # Seite unbekannt (Rutschen vorne, kein Fortschritt): der 1. Versuch dreht nach links (-1) weg, der 2. nach rechts.
                                 # Grund: die rechte Kette driftet nach rechts (MOTOR_TRIM_RIGHT noch nicht eingemessen), rechts vorne hing er
+FORWARD_STOP_LEAD_CM = 0.7      # Vorwärtsfahrt: so viele cm vor dem Haltepunkt abschalten (Nachlauf: Befehlslatenz + Ausrollen). Echte Läufe 2026-12-01: Ankunft im Mittel 0,6 cm zu weit vorne
+                                # (Streuung 0,7), in 21 von 39 Ankünften unter TURN_FRONT_MIN_CM und damit ein Zentrieren vor der Drehung
 PROGRESS_MIN_CM = 15.0          # Fortschrittsprüfung am Fahrtende (Abstand vorne muss sinken): erst ab so viel Encoderstrecke
 STEER_PLAUSIBLE_CM = 6.0        # Seitenwert weicht mehr als so viel vom Kachelraster ab (Wand 5,25 + n * 30 cm): keine Rasterwand, sondern Wandende,
                                 # freistehende Wand oder er steht weit neben der Mitte: Abweichung höchstens STEER_GRID_MAX_CM, also nur schwach
@@ -228,6 +230,7 @@ GYRO_TRIM_GAIN = 0.3            # Sollrichtung wird mit diesem Anteil zur Schät
 GYRO_TRIM_FIRST_GAIN = 1.0      # erste Schätzung des Laufs: Anteil, mit dem der Trimm sie übernimmt (der Start stand nicht ganz gerade)
 GYRO_TRIM_MAX_DEG = 8.0         # höchstens so weit weicht die Sollrichtung von der Startrichtung ab
 GYRO_FIX_MIN_DEG = 1.0          # Schrägstand am Kachelende nach Gyro: kleinerer Winkel wird nicht gedreht
+GYRO_FIX_LEAD_MARGIN_DEG = 0.7  # Schrägstand am Kachelende wird erst über Vorhalt (turn_lead) + so viel Grad korrigiert, sonst fährt die Drehung nicht los
 GYRO_FIX_MAX_DEG = 15.0         # höchstens so weit drehen
 GYRO_WARN_NO_DEVICE = "Gyro nicht gefunden: Drehen und Schrägstand nach Encodern und Seitenwänden (Kabel und Adresse 0x68 prüfen)"
 

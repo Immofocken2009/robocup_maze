@@ -479,7 +479,7 @@ class RealRobot(RobotInterface):
                 return MoveResult(MoveStatus.BLOCKED)
 
             # Wie weit noch? Haltepunkt aus der letzten Messung vorne (Encoder begrenzt ihn)
-            remaining = stop_at - travelled
+            remaining = stop_at - travelled - config.FORWARD_STOP_LEAD_CM     # Nachlauf nach dem Abschalten: früher abschalten
             if remaining <= 0:
                 if last_grid is not None and travelled >= config.PROGRESS_MIN_CM:
                     # Fortschrittsprüfung: ist der Abstand vorne über die Fahrt wirklich gesunken? Rutschende Ketten zählen Encoderstrecke
@@ -842,7 +842,10 @@ class RealRobot(RobotInterface):
             self._trim_set = True
             self.heading_trim += gain * (wanted - self.heading_trim)
         err = self._heading_err()
-        fix = -_clamp(err, config.GYRO_FIX_MAX_DEG) if abs(err) >= config.GYRO_FIX_MIN_DEG else 0.0
+        # Unter dem Vorhalt fährt die Drehung gar nicht los (er ist Latenz von Abfrage und Abschalten, kein Ausrollen): echte Läufe 2026-12-01,
+        # 27 von 31 Korrekturen standen drei Versuche lang still (0,43 s je Korrektur, ohne Wirkung). Darum nur Winkel, die der Vorhalt übersteigt.
+        threshold = max(config.GYRO_FIX_MIN_DEG, self.turn_lead + config.GYRO_FIX_LEAD_MARGIN_DEG)
+        fix = -_clamp(err, config.GYRO_FIX_MAX_DEG) if abs(err) >= threshold else 0.0
         self.trace("gyro_schräglage", abweichung=err, wand=wall_skew, trimm=self.heading_trim, dreht=fix)
         return fix
 
@@ -953,6 +956,8 @@ class RealRobot(RobotInterface):
             stall = StallWatch(self.clock)
             limit = abs(err) / 90 * config.MOTOR_DEG_PER_90 * 1.6 + 40   # Encoder als Sicherung, falls das Gyro nichts zählt
             lead = self.turn_lead
+            if direction * (target - self.yaw) <= lead:
+                break                           # der Vorhalt deckt den Rest: losfahren brächte nichts (Latenz), weitere Versuche auch nicht
             while True:
                 self._check()
                 self.encoders = self._positions()

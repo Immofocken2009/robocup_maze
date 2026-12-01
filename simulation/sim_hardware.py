@@ -29,16 +29,20 @@ WALL_HALF = config.WALL_THICKNESS_CM / 2
 LENGTH, WIDTH = config.ROBOT_LENGTH_CM, config.ROBOT_WIDTH_CM
 PHYSICS_DT = 0.01           # Sim-Schritt in s (so lang wie ein Takt der Regelschleifen)
 MOTOR_TAU_S = 0.05          # so schnell folgt die Drehzahl dem Befehl (Regelung im BrickPi3), gemessen 2026-11-10: ca. 0,055 s
+MOTOR_LATENCY_S = 0.030     # Verzögerung, bis ein Motorbefehl wirkt (Schleife, BrickPi3-Nachricht): aus den Drehungen der Läufe 2026-12-01 (15:06, 15:10): nach dem Abschalten
+                            # sind 32 °/s in den ersten 50 ms, 5,5 °/s in den nächsten 50 ms und nach 0,1 s ca. 0 gemessen, und er dreht nach dem letzten Gyro-Wert noch 2,9° weiter
+MOTOR_TAU_FLOAT_TURN_S = 0.022  # stromlos nach dem Drehen auf der Stelle (zusammen mit MOTOR_LATENCY_S; Ausrollen vorher mit 0,012 s zu kurz für das Drehen)
 MOTOR_TAU_FLOAT_S = 0.012   # stromlos (Befehl 0): Ausrollen ca. 2-4 Encodergrad bei 183-244 dps (gemessen 2026-11-10)
 # Kettenabstand so gewählt, dass MOTOR_DEG_PER_90 genau 90° ergibt: die Simulation fährt "wie eingemessen"
 TRACK_CM = 4 * config.MOTOR_DEG_PER_90 / config.MOTOR_DEG_PER_CM / math.pi
 US_CONE_DEG = 15.0          # halber Öffnungswinkel des Schallkegels
 US_NOISE_CM = 0.4           # Messrauschen beim Fahren (Standardabweichung, gemessen 2026-11-10: 0,42), wenn eingeschaltet
 US_NOISE_STILL_CM = 0.03    # im Stand (gemessen 2026-11-10: 0,01-0,03)
+GYRO_LAG_S = 0.012          # Verzögerung der Drehrate im Chip (Tiefpass 44 Hz, FIFO, Abfrage): der Winkel hinkt der wahren Richtung so lange hinterher (aus den Läufen 2026-12-01, geschätzt)
 GYRO_BIAS_SIM_DPS = 0.8     # Gyro (nur mit Rauschen): Nullpunkt des Chips (roh, MPU-6050 typisch unter 1-2 °/s)
 GYRO_BIAS_DRIFT_DPS_S = 0.002   # Nullpunkt wandert langsam (Temperatur), °/s je Sim-Sekunde
 GYRO_NOISE_DPS = 0.15       # Rauschen je Messung (Standardabweichung, 200 Hz mit Tiefpass)
-GYRO_SCALE_ERR = 0.005      # Skalierungsfehler (Chip dreht 0,5 % zu wenig), bis zum Einmessen ungeprüft
+GYRO_SCALE_ERR = 0.003      # Rest-Skalierungsfehler nach dem Einmessen (von Hand 360,4° und 361,9° je Umdrehung = 0,1 und 0,5 %, eingetragen 0,3 %)
 GYRO_BIAS_START_ERR_DPS = 0.2   # Fehler des Nullpunkts, den der Roboter vor dem Start gemessen hat
 US_DROPOUT = 0.003          # Anteil Messungen ohne Echo, wenn Rauschen eingeschaltet (gemessen 2026-11-10: 0-0,7 %)
 # Schlupf: streut um den eingemessenen Wert (MOTOR_DEG_PER_CM und MOTOR_DEG_PER_90 enthalten den mittleren Schlupf)
@@ -122,6 +126,7 @@ class SimBody:
         self.y = (world.start[1] + 0.5) * TILE
         self.heading = 90.0 * int(world.start_dir)
         self.command = [0.0, 0.0]       # befohlene Drehzahl (dps), links / rechts, positiv = vorwärts
+        self.pending: list[tuple[float, list[float], bool]] = []    # Befehle, die erst nach MOTOR_LATENCY_S wirken: (Zeit, Drehzahlen, stromlos)
         self.speed = [0.0, 0.0]         # tatsächliche Drehzahl
         self.encoder = [0.0, 0.0]
         self.floating = True
@@ -194,8 +199,10 @@ class SimBody:
 
     def step(self, dt: float):
         self.time += dt
+        while self.pending and self.pending[0][0] <= self.time + 1e-9:
+            _, self.command, self.floating = self.pending.pop(0)
         for i in (0, 1):
-            tau = MOTOR_TAU_S if self.command[i] else MOTOR_TAU_FLOAT_S
+            tau = MOTOR_TAU_S if self.command[i] else (MOTOR_TAU_FLOAT_TURN_S if self.speed[0] * self.speed[1] < 0 else MOTOR_TAU_FLOAT_S)
             self.speed[i] += (self.command[i] - self.speed[i]) * min(1.0, dt / tau)
         if abs(self.speed[0]) < 1e-3 and abs(self.speed[1]) < 1e-3:
             self.speed = [0.0, 0.0]
@@ -328,8 +335,7 @@ class SimMotors:
         self.body = body
 
     def set_dps(self, left: float, right: float):
-        self.body.command = [float(left), float(right)]
-        self.body.floating = False
+        self.body.pending.append((self.body.time + MOTOR_LATENCY_S, [float(left), float(right)], False))
 
     def positions(self) -> tuple[float, float]:
         return tuple(self.body.encoder)
@@ -343,8 +349,7 @@ class SimMotors:
         self.set_dps(0, 0)
 
     def float(self):
-        self.body.command = [0.0, 0.0]
-        self.body.floating = True
+        self.body.pending.append((self.body.time + MOTOR_LATENCY_S, [0.0, 0.0], True))
 
     def battery(self) -> float:
         return 12.0
@@ -435,6 +440,7 @@ class SimGyro:
         self._bias_true = 0.0
         self._last_t = clock.monotonic()
         self._last_heading = body.heading
+        self._hist: list[tuple[float, float]] = [(self._last_t, body.heading)]   # (Zeit, Richtung) bei jedem poll, für GYRO_LAG_S
         self.apply_noise(False)
 
     def apply_noise(self, on: bool):
@@ -448,7 +454,10 @@ class SimGyro:
         self.fault = ""
 
     def poll(self, powered: bool) -> float | None:
-        t, heading = self.clock.monotonic(), self.body.heading
+        t = self.clock.monotonic()
+        self._hist.append((t, self.body.heading))
+        del self._hist[:-8]
+        heading = self._lagged(t - GYRO_LAG_S)      # der Chip meldet die Richtung von vor GYRO_LAG_S
         dt = t - self._last_t
         rate_hz = config.GYRO_RATE_HZ
         if dt <= 1e-9:
@@ -470,6 +479,16 @@ class SimGyro:
         if self.fault or self.integrator.fault:
             return None
         return self.integrator.angle if self.integrator.bias_valid else None
+
+    def _lagged(self, t: float) -> float:
+        """Richtung zur Zeit t (linear zwischen den letzten poll-Zeitpunkten)."""
+        h = self._hist
+        if t <= h[0][0]:
+            return h[0][1]
+        for (t0, a), (t1, b) in zip(h, h[1:]):
+            if t0 <= t <= t1:
+                return a + (b - a) * (t - t0) / (t1 - t0) if t1 > t0 else b
+        return h[-1][1]
 
     def status(self) -> dict:
         it = self.integrator
