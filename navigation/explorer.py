@@ -34,6 +34,7 @@ class Explorer:
         self.stop_reason: str | None = None   # warum die Erkundung vorzeitig endete (None = alles erkundet)
         self.contradictions = 0         # Widersprüche zwischen Karte und Messung (Folge: die betroffenen Kacheln werden beim Wiederbesuch neu gemessen)
         self.durations: dict[str, tuple[float, int]] = {}   # gemessene Dauer je Art ("F", "B", "T"): (Summe in s, Anzahl)
+        self.curve_failed: set[tuple[Pos, str]] = set()     # (Kachel, 'L'/'R'): dort ist der Bogen schiefgegangen, nicht nochmal
         self.resense: set[Pos] = set()  # Kacheln, deren Wände beim nächsten Besuch neu gemessen werden (Widerspruch, Lack of Progress)
         self.traversed: set[tuple[Pos, Pos]] = set()        # Kanten, über die er gefahren ist (waren sicher offen)
         self.block_walls: list[tuple[Pos, Dir]] = []        # durch „Blockiert“ als Wand eingetragene Kanten (für die Freigabe, wenn kein Weg bleibt)
@@ -151,9 +152,20 @@ class Explorer:
         """Aktionen abfahren. Bricht ab, wenn eine neue Kachel erreicht wurde
         oder etwas Unerwartetes passiert (dann wird neu geplant)."""
         states = follow(self.pos, self.heading, actions)
-        for i, action in enumerate(actions):
+        i = 0
+        while i < len(actions):
+            action = actions[i]
             self.planned = _tiles_ahead(states[i:])
             self.on_update()
+            if action == "F" and self._curve_possible(actions, i):
+                done = self._curve(actions[i + 1])
+                if done is None:
+                    pass                        # kein Bogen möglich: normal vorwärts, drehen, vorwärts
+                elif done:
+                    i += 3
+                    continue
+                else:
+                    break
             if action == "L":
                 t0 = self.robot.time()
                 self.robot.turn_left()
@@ -166,8 +178,56 @@ class Explorer:
                 self.heading = self.heading.right()
             elif not self._forward(backward=action == "B"):
                 break
+            i += 1
         self.planned = []
         self.on_update()
+
+    def _curve_possible(self, actions: list[str], i: int) -> bool:
+        """Folgt auf dieses „F“ ein „L“/„R“ und wieder „F“, und sind beide Kacheln schon besucht (Boden normal/silber, Kanten bekannt offen,
+        nichts verdächtig), fährt der Roboter einen Bogen statt vorwärts, drehen, vorwärts."""
+        if not config.CURVE_TURNS or i + 2 >= len(actions) or actions[i + 1] not in "LR" or actions[i + 2] != "F":
+            return False
+        d1 = self.heading
+        d2 = d1.left() if actions[i + 1] == "L" else d1.right()
+        mid = step(self.pos, d1)
+        end = step(mid, d2)
+        if (self.pos, actions[i + 1]) in self.curve_failed or mid not in self.maze.visited or end not in self.maze.visited:
+            return False
+        if any(p in self.resense for p in (self.pos, mid, end)):
+            return False
+        if any(self.maze.kind(p) not in (TileType.NORMAL, TileType.SILVER) for p in (mid, end)):
+            return False
+        return (self.maze.wall(self.pos, d1) is False and self.maze.wall(mid, d2) is False
+                and not self.maze.blocked(self.pos, d1) and not self.maze.blocked(mid, d2))
+
+    def _curve(self, turn: str) -> bool | None:
+        """Bogen fahren. None = der Roboter kann (gerade) nicht, True = angekommen (Plan weiter), False = nicht durchgekommen (neu planen)."""
+        d1 = self.heading
+        d2 = d1.left() if turn == "L" else d1.right()
+        mid = step(self.pos, d1)
+        end = step(mid, d2)
+        t0 = self.robot.time()
+        result = self.robot.curve(-1 if turn == "L" else 1)
+        if result is None:
+            return None
+        self.trace("ergebnis", ziel=end, status=result.status.name, kurve=turn)
+        if result.status is not MoveStatus.OK:
+            self.curve_failed.add((self.pos, turn))
+            self._log(f"Kurve bei {self.pos} nicht durchgekommen, fahre dort künftig geradeaus und drehe")
+            self.resense.add(self.pos)
+            return False
+        for a, d in ((self.pos, d1), (mid, d2)):
+            self.maze.clear_blocked(a, d)
+            self.traversed.add(self.maze.edge(a, d))
+        self.heading = d2
+        self.pos = end
+        if self._check_tile():
+            return False                        # Position über das Wandmuster korrigiert: neu planen
+        self._measured("C", t0)
+        if self.maze.kind(end) is TileType.SILVER:
+            self.last_checkpoint = end
+            self.checkpoint_heading = self.heading
+        return True
 
     def _forward(self, backward: bool = False) -> bool:
         """Eine Kachel vorwärts, bei backward rückwärts (Blickrichtung bleibt, nur auf besuchte Kacheln geplant).

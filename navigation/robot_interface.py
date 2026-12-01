@@ -53,6 +53,12 @@ class RobotInterface(ABC):
     def turn_right(self):
         """90° nach rechts drehen."""
 
+    def curve(self, direction: int) -> MoveResult | None:
+        """Bogen über zwei bekannte Kacheln (vorwärts, 90° drehen, vorwärts in einem): direction +1 rechts, -1 links. None = kann dieser
+        Roboter nicht (oder gerade nicht), dann fährt der Explorer vorwärts, drehen, vorwärts. BLOCKED = nicht durchgekommen, er steht
+        wieder nahe der Startmitte in der alten Richtung."""
+        return None
+
     @abstractmethod
     def wait(self, seconds: float):
         """Stehen bleiben (z.B. auf blauen Kacheln)."""

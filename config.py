@@ -268,6 +268,13 @@ LIGHT_PERCENT = 100         # Helligkeit der BrickPi3-LED (Identification Light)
 # Schneller auf bekannten Strecken: Ziel-Kachel schon besucht (Weg frei befahren, Wände bekannt) = höheres Fahrtempo.
 KNOWN_SPEED_FACTOR = 1.3    # Faktor auf DRIVE_SPEED_DPS (1.0 = aus); der Abschalt-Vorhalt wächst mit
 KNOWN_SPEED_AFTER_S = 0.0   # (frei) frühestens ab dieser Spielzeit
+# Kurvenfahrt (Bogen durch die Kreuzung statt vorwärts + drehen + vorwärts), nur über besuchte Kacheln mit bekannten Wänden und nur mit Gyro.
+CURVE_TURNS = True          # False = immer vorwärts, drehen, vorwärts
+CURVE_K_DPS_PER_DEG = 6.0   # Gyro-Regelung des Bogens: Differenz-Drehzahl je Grad Abweichung vom Soll-Winkelverlauf
+CURVE_MAX_CORR_DPS = 80.0   # größte Korrektur auf die Bogen-Drehzahlen
+CURVE_SPEED_FACTOR = 1.0    # Tempo der Bahnmitte relativ zu DRIVE_SPEED_DPS
+CURVE_ABORT_RATIO = 1.5     # Bogenlänge nach Encoder über dem 1,5-fachen = abbrechen (Ketten rutschen, Gyro zählt nichts)
+CURVE_TIME_S = 3.6          # geschätzte Dauer (Bogen mit Radius = Raster), Sim: gemessen siehe CLAUDE.md
 TIME_MARGIN_S = 20.0        # Sicherheitspuffer für den Heimweg
 
 # Punkte (5.6)
