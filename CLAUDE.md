@@ -735,6 +735,7 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
     geben (Regel 7), die nur Text zurückmelden. Ausgaben in `logs/review/`.
   - Die Erkennung sind Kandidaten (weiße Wände auf weißem Boden, kontrastarm, Licht), Schwellen `CAM_*` in `config.py` mit echten Bildern abstimmen.
     Farbreihenfolge (`BGR888` = Bytes [R, G, B]) und Kantenwerte noch nicht an echten Labyrinthbildern geprüft. Tests `tests/test_vision.py` (künstliche Bilder).
+  - **Ziel der Kamera (Vorgabe Projektinhaber 2026-12-01):** Sie soll **Bodenwellen („Bumper“) und Brücken** (und ähnliche Hindernisse/Höhenänderungen im Feld) erkennen. Noch nicht umgesetzt; heute nur Anzeige und Aufzeichnung (Stufe 0). Zu klären, wenn es angegangen wird: Einbauhöhe/Neigung (bei 4,5 cm Höhe geradeaus sieht sie fast nur Wände, für den Boden vor dem Roboter müsste sie nach unten geneigt oder höher sitzen), Zusammenspiel mit Gyro (Neigung über den Beschleunigungssensor, vorgemerkt) und der Rampen-/Bodenwellen-Regeln 2027 (`docs/regelwerk_2027.md`, `docs/perfekter_lauf.md`).
   - Geplante Stufen: (1) Bildbewegung als Fortschrittsprüfung, (2) Wandende-Warnung im Toten Winkel, (3) Schrägstand/Versatz aus den Wandlinien, (4) Bodenfarben-Vorausschau.
 - **Exit-Signal:** wird ignoriert (keine Blinkhardware), der Roboter bleibt am Start einfach stehen.
 - **Ablauf:**
