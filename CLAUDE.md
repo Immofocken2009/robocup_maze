@@ -6,7 +6,8 @@
    Erst committen, dann ändern. (Lokales Repo, Branch `main`.)
    **Zusätzlich ab und zu pushen** (Vorgabe Projektinhaber 2026-11-10) nach GitHub: Remote `origin` =
    https://github.com/Immofocken2009/robocup_maze.git (öffentlich, `gh` ist als Immofocken2009 angemeldet). Gepusht wird nach
-   abgeschlossenen Aufgaben (nicht nach jedem Commit), nie mit `--force`. Nicht ins Repo: `logs/`, Passwörter, Tokens.
+   abgeschlossenen Aufgaben (nicht nach jedem Commit), nie mit `--force`. Nicht ins Repo: `logs/` im Klartext, Passwörter, Tokens, die Schlüsseldatei.
+   **Aufzeichnungen verschlüsselt ins Repo** (Vorgabe Projektinhaber 2026-12-01, siehe „Aufzeichnungen verschlüsselt ins Repo“).
 2. **Alle grundlegenden Regeln und Umsetzungsentscheidungen kommen in diese `CLAUDE.md`.**
    Wird etwas Neues festgelegt, wird es hier eingetragen.
 3. **Alle Strukturvorgaben kommen vom Projektinhaber.** Claude legt keine eigene
@@ -173,6 +174,7 @@ robocup/
 │                          #   Einstellungen, blind), test_steering.py, test_centering.py, test_hardware.py (Motors.float,
 │                          #   Kalibrierprogramme, call.py), test_run_log.py, test_recordings.py, test_network.py,
 │                          #   test_vision.py, test_gyro.py, test_sim_hardware.py, test_explorer.py, test_pathfinding.py, test_maze_map.py, test_maze_generator.py, test_fan.py
+├── media/                 # verschlüsselte Aufzeichnungen (tools/media_crypt.py), im öffentlichen Repo, nur mit dem lokalen Schlüssel lesbar
 ├── data/                  # Kalibrierwerte (colors.json, ultrasonic.json), Einstellungen der Webseite (settings.json)
 └── logs/                  # Aufzeichnungen der echten Läufe (ein Lauf = eine .jsonl.gz-Datei, nicht in Git)
 ```
@@ -791,6 +793,20 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
   **Akkuspannung in V** (oben in der Leiste, Warnung unter `config.BATTERY_LOW_V`) und statt des Stroms
   die **Motorleistung in % pro Kette** (vom BrickPi3, kein echter Stromwert). Ein Strommodul
   (z.B. INA226) wurde angeboten, ist aber vorerst nicht gewünscht.
+
+### Aufzeichnungen verschlüsselt ins Repo (2026-12-01, Vorgabe Projektinhaber)
+
+- Bei **jedem Commit** legt der lokale Git-Hook `.git/hooks/pre-commit` (liegt nicht im Repo, bei Neuklon neu einrichten: er ruft `python3 -m tools.media_crypt upload`
+  auf und macht `git add media`; blockiert den Commit nie) alle neuen `logs/*.cam` und `logs/*.jsonl.gz` verschlüsselt nach `media/`. Dateien, die jünger als 120 s sind
+  (laufende Aufzeichnung), bleiben für den nächsten Commit liegen.
+- **Verfahren:** AES-256-GCM, 256-Bit-Zufallsschlüssel in `~/.robocup_media.key` (Rechte 600, **nur lokal, nie im Repo; ohne ihn sind die Daten unwiederbringlich verloren, Backup
+  selbst anlegen, nicht ins Repo**). Teilschlüssel per HKDF-SHA256, Teile zu `MEDIA_CHUNK_MB` (64, GitHub-Grenze 100 MB je Datei), eigener Nonce je Teil, Dateikennung/Teilnummer/Anzahl
+  als authentifizierte Zusatzdaten. Dateinamen im Repo = HMAC-Kennungen, Klartextnamen und SHA-256 stehen im verschlüsselten `media/manifest.enc`. **Sichtbar bleiben Anzahl und Größe der Teile
+  und der Zeitpunkt der Commits.** Das Repo ist öffentlich und ein Push ist dauerhaft (Git-Verlauf): ein späteres Schlüsselleck öffnet alles, was je hochgeladen wurde.
+- **Limit** `MEDIA_LIMIT_GB` (5): ist `media/` so groß, lädt das Werkzeug nichts mehr dazu und meldet es (die Dateien bleiben lokal in `logs/`). GitHub empfiehlt Repos unter 1 GB;
+  Klonen wird mit der Zeit langsam. Ein Lauf im Debug-Modus sind ca. 10-70 MB (frühere Schätzung 200-250 MB gilt nur bei dunklem Raum und langen Läufen).
+- Befehle: `python3 -m tools.media_crypt upload|list|verify|decrypt [Name ...] [--out Ordner]` (Standard `logs/restored/`). `verify` prüft alle Teile (Tags, Größe, SHA-256).
+  Test mit manipuliertem Teil: wird erkannt.
 
 ### Aufteilung in kleinere Module (2026-11-16, Vorgabe Projektinhaber)
 

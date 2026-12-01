@@ -130,15 +130,24 @@ def upload() -> int:
     return done
 
 
-def restore(fid: str, entry: dict, key: bytes, out: Path):
-    sha = hashlib.sha256()
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("wb") as f:
+def restore(fid: str, entry: dict, key: bytes, out: Path | None):
+    """Teile entschlüsseln und gegen Größe und SHA-256 aus dem Manifest prüfen; out=None: nur prüfen, nichts schreiben."""
+    sha, total = hashlib.sha256(), 0
+    f = None
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        f = out.open("wb")
+    try:
         for index in range(entry["parts"]):
             data = decrypt_blob(key, fid, index, entry["parts"], (config.MEDIA_DIR / f"{fid}.{index:03d}.enc").read_bytes())
             sha.update(data)
-            f.write(data)
-    if sha.hexdigest() != entry["sha256"] or out.stat().st_size != entry["size"]:
+            total += len(data)
+            if f:
+                f.write(data)
+    finally:
+        if f:
+            f.close()
+    if sha.hexdigest() != entry["sha256"] or total != entry["size"]:
         raise ValueError(f"{entry['name']}: Prüfsumme stimmt nicht")
 
 
@@ -162,7 +171,7 @@ def main(argv: list[str]):
         for fid, e in sorted(read_manifest(key).items(), key=lambda kv: kv[1]["name"]):
             if names and e["name"] not in names:
                 continue
-            target = out / e["name"] if cmd == "decrypt" else Path(os.devnull)
+            target = out / e["name"] if cmd == "decrypt" else None
             try:
                 restore(fid, e, key, target)
                 print(("entschlüsselt: " if cmd == "decrypt" else "ok: ") + e["name"])
