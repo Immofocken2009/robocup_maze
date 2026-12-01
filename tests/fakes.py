@@ -154,3 +154,49 @@ def drive(steering: Steering, left: list, right: list, step_cm: float = 2.0) -> 
 C = config.SIDE_CENTER_CM          # Abstand Sensor–Wand in der Kachelmitte
 FAR = C + TILE                      # Wand eine Kachel weiter
 
+
+
+class FakeGyro:
+    """Gyro ohne Hardware für RealRobot. Der Winkel (Grad, positiv = rechts) kommt aus den Encodern der FakeMotors
+    (Drehung = (links - rechts) / 2 Encodergrad, MOTOR_DEG_PER_90 je 90°) mal `gain`; beim Abschalten der Motoren rollt er
+    `coast_deg` weiter (Überschwingen). Oder der Test setzt den Winkel mit `set(angle)` (dann ohne Motoren).
+    `fail_at`: ab dieser Abweichung vom Start (Grad, Betrag) liefert poll None (Ausfall mitten in der Drehung)."""
+
+    def __init__(self, motors: FakeMotors | None = None, gain: float = 1.0, coast_deg: float = 0.0, fail_at: float | None = None):
+        self.motors = motors
+        self.gain = gain
+        self.coast_deg = coast_deg
+        self.fail_at = fail_at
+        self.angle = 0.0            # der "wirkliche" Winkel des Fake
+        self.polls: list[bool] = []
+        self.restarts = 0
+        self.fault = ""
+        self._moving = 0            # Richtung der letzten Motorbewegung (+1/-1), 0 = steht
+        self._enc0 = 0.0
+        self._manual = motors is None
+
+    def set(self, angle: float):
+        self.angle = angle
+        self._manual = True
+
+    def poll(self, powered: bool):
+        self.polls.append(powered)
+        if not self._manual:
+            self.motors._advance()
+            enc = (self.motors.pos[0] - self.motors.pos[1]) / 2
+            self.angle += self.gain * (enc - self._enc0) / config.MOTOR_DEG_PER_90 * 90
+            self._enc0 = enc
+            turning = self.motors.dps[0] - self.motors.dps[1]
+            direction = 1 if turning > 0 else -1 if turning < 0 else 0
+            if self._moving and not direction:      # Motoren gerade abgeschaltet: ausrollen
+                self.angle += self._moving * self.coast_deg
+            self._moving = direction
+        if self.fail_at is not None and abs(self.angle) >= self.fail_at:
+            return None
+        return self.angle
+
+    def restart(self):
+        self.restarts += 1
+
+    def status(self) -> dict:
+        return {"angle": self.angle, "rate": 0.0, "bias": 0.0, "ok": True, "text": "", "overflows": 0, "errors": 0}

@@ -98,6 +98,7 @@ class RealRobot(RobotInterface):
         self.heading_ref: float | None = None
         self.heading_trim = 0.0
         self.turn_lead = config.GYRO_TURN_LEAD_DEG
+        self._trim_set = False      # der Trimm wurde im Lauf schon einmal aus den Seitenwänden gesetzt
         self._powered = False       # die Motoren sind befohlen (für den Nullpunkt des Gyros: nur im Stand nachführen)
         self._yaw_seen: float | None = None     # letzter brauchbarer Winkel (wenn das Gyro mitten in einer Drehung ausfällt)
         self._yaw_lost = False
@@ -108,7 +109,7 @@ class RealRobot(RobotInterface):
         """Uhr starten; calibration_s: so viel der Spielzeit ist schon verbraucht (Kalibrieren)."""
         self.calibration_s = calibration_s
         self.started_at = self.clock.monotonic()
-        self.heading_ref, self.heading_trim = None, 0.0     # der Start steht gerade: die Richtung jetzt ist Sollrichtung 0
+        self.heading_ref, self.heading_trim, self._trim_set = None, 0.0, False     # der Start steht gerade: die Richtung jetzt ist Sollrichtung 0
 
     def reset(self):
         """Zustand wie nach dem Einschalten (Motoren aus, Uhr steht)."""
@@ -123,7 +124,7 @@ class RealRobot(RobotInterface):
         self.front_free_cm = None
         self._front_fresh = None
         self._reset_encoder_check()
-        self.heading_ref, self.heading_trim, self.turn_lead = None, 0.0, config.GYRO_TURN_LEAD_DEG
+        self.heading_ref, self.heading_trim, self.turn_lead, self._trim_set = None, 0.0, config.GYRO_TURN_LEAD_DEG, False
         self.yaw, self._yaw_lost = None, False
         if self.gyro is not None:
             self.gyro.restart()
@@ -138,7 +139,7 @@ class RealRobot(RobotInterface):
         self.front_free_cm = None
         self._front_fresh = None
         self._reset_encoder_check()         # beim Umsetzen von Hand drehen sich die Ketten
-        self.heading_ref, self.heading_trim = None, 0.0     # von Hand gerade hingestellt: die Gyro-Richtung jetzt gilt als genau ausgerichtet
+        self.heading_ref, self.heading_trim, self._trim_set = None, 0.0, False     # von Hand gerade hingestellt: die Gyro-Richtung jetzt gilt als genau ausgerichtet
         self.yaw, self._yaw_lost = None, False
         if self.gyro is not None:
             self.gyro.restart()                 # FIFO neu: Lack of Progress dauert länger, als der FIFO puffert
@@ -833,7 +834,9 @@ class RealRobot(RobotInterface):
             return None
         if wall_skew is not None:
             wanted = _clamp(self.yaw - wall_skew - self.heading_ref, config.GYRO_TRIM_MAX_DEG)
-            self.heading_trim += config.GYRO_TRIM_GAIN * (wanted - self.heading_trim)
+            gain = config.GYRO_TRIM_GAIN if self._trim_set else 1.0     # die erste Schätzung des Laufs gilt ganz (Start nicht gerade)
+            self._trim_set = True
+            self.heading_trim += gain * (wanted - self.heading_trim)
         err = self._heading_err()
         fix = -_clamp(err, config.GYRO_FIX_MAX_DEG) if abs(err) >= config.GYRO_FIX_MIN_DEG else 0.0
         self.trace("gyro_schräglage", abweichung=err, wand=wall_skew, trimm=self.heading_trim, dreht=fix)

@@ -94,6 +94,7 @@ class DrivingTest(unittest.TestCase):
         """Schräg durch den Gang (Lenkung aus, damit der Schrägstand bis zum Kachelende bleibt): die Schätzung
         aus den Seitenwänden trifft ihn, am Kachelende dreht er sich um genau diesen Winkel zurück."""
         hw = SimHardware(corridor(4))
+        hw.gyro_enabled = False                 # die Schätzung aus den Seitenwänden ohne Gyro (mit Gyro: tests/test_gyro.py)
         hw.body.heading = 4.0
         robot = SimDrivingRobot(hw)
         seen = []
@@ -110,6 +111,7 @@ class DrivingTest(unittest.TestCase):
         Richtungsfehler nach einer Kachel ohne Lenkung."""
         def run(trim):
             hw = SimHardware(corridor(4), slip=True)
+            hw.gyro_enabled = False             # ohne Gyro: sonst dreht er am Ende gerade und der Richtungsfehler verschwindet
             hw.body.rng = random.Random(1)
             robot = SimDrivingRobot(hw)
             robot.start_clock()
@@ -329,12 +331,20 @@ class DeadEndTest(unittest.TestCase):
             robot.turn_left()
             robot.turn_left()
             self.assertAlmostEqual(hw.body.heading % 360, 180.0, delta=3.0)
+            with mock.patch.object(config, "GYRO_ENABLED", False):      # ohne Gyro dreht er nach Encodern und bleibt hängen
+                hw, robot = self.setup_dead_end(offset, front)
+                with mock.patch.object(type(robot), "_center_before_turn", lambda self, values: None):
+                    robot.read_walls()
+                    robot.turn_left()
+                    robot.turn_left()
+                self.assertGreater(abs((hw.body.heading % 360) - 180.0), 10.0)
+            # mit Gyro dreht er weiter, bis die Richtung stimmt (Rutschen an der Ecke zählt nicht)
             hw, robot = self.setup_dead_end(offset, front)
             with mock.patch.object(type(robot), "_center_before_turn", lambda self, values: None):
                 robot.read_walls()
                 robot.turn_left()
                 robot.turn_left()
-            self.assertGreater(abs((hw.body.heading % 360) - 180.0), 10.0)
+            self.assertAlmostEqual(hw.body.heading % 360, 180.0, delta=4.0)
 
     def test_u_turn_second_turn_does_not_push_into_the_old_side_wall(self):
         """Sackgasse, zwei Drehungen: vor der zweiten steht hinten die alte Seitenwand (kein Sensor dort). Er setzt dort

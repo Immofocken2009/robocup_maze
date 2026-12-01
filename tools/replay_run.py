@@ -161,6 +161,25 @@ class ReplayColor:
         return self.last_raw
 
 
+class ReplayGyro:
+    """Gyro beim Nachrechnen: poll liefert den aufgezeichneten Winkel, der Rest hat keine Wirkung."""
+
+    def __init__(self, replay: Replay):
+        self.replay = replay
+
+    def poll(self, powered: bool = False):
+        return self.replay.take("gyro.poll", (powered,))
+
+    def restart(self):
+        pass
+
+    def close(self):
+        pass
+
+    def status(self) -> dict:
+        return {"ok": True}
+
+
 def apply_config(recorded: dict) -> list[str]:
     """config-Werte von damals einsetzen. Ergebnis: Namen der Werte, die sich seitdem geändert haben."""
     changed = []
@@ -197,7 +216,8 @@ def replay_run(records: list[dict], show_calc: bool = False) -> tuple[bool, str]
     replay = Replay(records, show_calc)
     head = replay.head
     robot = RealRobot(ReplayMotors(replay), ReplayUltrasonic(replay), ReplayColor(replay),
-                      clock=ReplayClock(replay))
+                      clock=ReplayClock(replay),
+                      gyro=ReplayGyro(replay) if head.get("gyro") else None)
     robot.corridor_cm = head["corridor_cm"]
     robot._read_interrupt = lambda: replay.sparse("robot._read_interrupt")
     if any(rec.get("src") == "robot.load_settings" for rec in replay.inputs):   # Lauf mit Einstellungen der Webseite

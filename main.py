@@ -22,6 +22,7 @@ import config
 from hardware.buttons import Buttons
 from hardware.color_sensor import ColorSensor
 from hardware.fan import Fan
+from hardware.gyro import Gyro
 from hardware.motors import Motors
 from hardware.robot import LackOfProgress, RealRobot, RunStopped, SensorsBlind, TimeUp
 from hardware.run_log import Clock, Recorder
@@ -104,6 +105,7 @@ class RobotProgram:
         self.battery: float | None = None
         self._battery_t = 0.0
         self.motor_power: list = [None, None]
+        self.gyro_warning: str | None = None    # Gyro nicht gefunden (Roboter fährt ohne)
         self.brick_warning: str | None = None   # BrickPi3 antwortet bei Akku/Leistung nicht (nur Anzeige)
         self._publish_t = 0.0
         self.latest: str | None = None              # letzter Zustand (für neue Verbindungen)
@@ -196,8 +198,9 @@ class RobotProgram:
             for part in (Motors, Ultrasonic, ColorSensor):
                 self._parts.append(part())
             motors, us, color = self._parts
+            gyro = self._init_gyro()
             self.robot = RealRobot(motors, us, color, on_change=self.publish, clock=Clock(),
-                                   settings_file=config.SETTINGS_FILE)
+                                   settings_file=config.SETTINGS_FILE, gyro=gyro)
             self.rec.attach(self.robot)
             self.buttons = Buttons(self.on_button)
         except Exception as exc:
@@ -210,6 +213,20 @@ class RobotProgram:
         self.error = None
         log.info("Hardware bereit")
         return True
+
+    def _init_gyro(self) -> Gyro | None:
+        """Gyro anlegen; fehlt es, fährt der Roboter ohne (Warnung auf der Webseite, K1 startet trotzdem)."""
+        self.gyro_warning = None
+        if not config.GYRO_ENABLED:
+            return None
+        try:
+            gyro = Gyro()
+        except Exception as exc:
+            self.gyro_warning = f"{config.GYRO_WARN_NO_DEVICE} ({type(exc).__name__}: {exc})"
+            log.warning("Gyro: %s", self.gyro_warning)
+            return None
+        self._parts.append(gyro)            # wird mit den anderen Teilen geschlossen
+        return gyro
 
     def _run(self, calibrate: bool) -> bool:
         """Ein Wettkampflauf mit Aufzeichnung. True = mit K2 abgebrochen."""
@@ -340,6 +357,13 @@ class RobotProgram:
                 msg["warnings"].append(config.US_BLIND_WARN)
             if self.brick_warning:
                 msg["warnings"].append(self.brick_warning)
+            if self.gyro_warning:
+                msg["warnings"].append(self.gyro_warning)
+            elif r.gyro is not None:
+                g = r.gyro.status()
+                # "Nullpunkt wird gemessen" ist vor dem Lauf normal (Roboter steht, Nullpunkt kommt gleich)
+                if not g["ok"] and (self.status == "running" or not g["text"].startswith("Nullpunkt")):
+                    msg["warnings"].append("Gyro: " + g["text"])
             if low:
                 msg["warnings"].append(f"Akku schwach ({battery:.1f} V)")
         if e:

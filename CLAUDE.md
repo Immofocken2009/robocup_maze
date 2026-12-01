@@ -129,7 +129,7 @@ robocup/
 │   ├── buttons.py         #   Taster K1–K4
 │   ├── fan.py             #   Lüfter am Fan-Anschluss, CPU-Temperatur
 │   ├── run_log.py         #   Aufzeichnung eines Laufs (Hardware-Grenze + Rechenwerte), Lesen
-│   ├── gyro.py            #   MPU-6050: Drehrate aus dem FIFO, Nullpunkt, Winkel  (GEPLANT, noch umzusetzen)
+│   ├── gyro.py            #   MPU-6050: Drehrate aus dem FIFO, Nullpunkt, Winkel (GyroIntegrator ohne Hardware, Gyro mit I2C)
 │   ├── steering.py        #   Lenkung geradeaus (Steering, PD-Regler, fit_slope = Ausgleichsgerade fürs D) und Schrägstand-Schätzung (HeadingEstimate), ohne Hardware
 │   ├── drive_math.py      #   Haltepunkt im Kachelraster (stop_distance*, stop_median), Nachsetzen (arrival_fix/arrival_target), Stillstandswächter, centering_plan, ohne Hardware
 │   └── robot.py           #   echter Roboter (RealRobot): setzt navigation/robot_interface.py um; Ausnahmen RunStopped, TimeUp, ...
@@ -167,12 +167,12 @@ robocup/
 │   └── style.css
 ├── tools/                 # Testprogramme (Motoren, Sensoren, Farbkalibrierung), calibrate_ultrasonic.py
 │                          #   (Ultraschall kalibrieren), replay_run.py (Lauf nachrechnen),
-│                          #   test_gyro.py (GEPLANT, noch umzusetzen)
+│                          #   test_gyro.py (Einbaulage, Achse, Vorzeichen, Skalierung einmessen; auch `call.py --gyro`)
 ├── tests/                 # automatische Tests (unittest), je Modul eine Datei:
 │                          #   fakes.py (nachgebaute Hardware, kein Testmodul), test_robot.py (RealRobot: vorwärts, Taster,
 │                          #   Einstellungen, blind), test_steering.py, test_centering.py, test_hardware.py (Motors.float,
 │                          #   Kalibrierprogramme, call.py), test_run_log.py, test_recordings.py, test_network.py,
-│                          #   test_vision.py, test_sim_hardware.py, test_explorer.py, test_pathfinding.py, test_maze_map.py, test_maze_generator.py, test_fan.py
+│                          #   test_vision.py, test_gyro.py, test_sim_hardware.py, test_explorer.py, test_pathfinding.py, test_maze_map.py, test_maze_generator.py, test_fan.py
 ├── data/                  # Kalibrierwerte (colors.json, ultrasonic.json), Einstellungen der Webseite (settings.json)
 └── logs/                  # Aufzeichnungen der echten Läufe (ein Lauf = eine .jsonl.gz-Datei, nicht in Git)
 ```
@@ -375,7 +375,37 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
   Kein Wandkontakt. **Hebel herausgerechnet** (entschieden 2026-11-04): die Seitensensoren sitzen vor der
   Drehmitte, dreht die Lenkung, verschiebt das die Messung sofort um `US_SIDE_AHEAD_CM` · sin(Drehung laut
   Encoder); das wird vor der Ausgleichsgeraden abgezogen. **Wird durch das Gyro ersetzt, sobald es umgesetzt ist** (dann nur noch Rückfall ohne Gyro).
-- **Gyro MPU-6050 – NOCH UMZUSETZEN** (Art und Weise entschieden 2026-11-03, Code noch nicht gebaut):
+- **Gyro MPU-6050 – eingebaut 2026-12-01** (Art und Weise entschieden 2026-11-03, umgesetzt 2026-12-01 mit den Entscheidungen des Projektinhabers: Simulation
+  bildet das Gyro nach, Webseite zeigt es an, Ausfall = keine Antwort am I2C oder FIFO-Überlauf (**nicht** „passt nicht zu den Encodern“), Drehen voll bis kurz
+  vor dem Ziel dann stromlos). **Nicht auf dem echten Roboter geprüft, Einbaulage/Achse/Vorzeichen/Skalierung noch nicht eingemessen** (`python3 call.py --gyro`).
+  Das Board lag am 2026-12-01 schräg (Z-Achse ca. 46° von der Senkrechten), vor dem Einmessen waagerecht und fest verschrauben.
+  **Umsetzung (Stand 2026-12-01):**
+  - `hardware/gyro.py`: `GyroIntegrator` (Rate -> Winkel, ohne Hardware; Nullpunkt laufend nachgeführt: Motoren aus, nach `GYRO_SETTLE_SAMPLES`, ein Fenster
+    `GYRO_STILL_SAMPLES` lang mit Spannweite <= `GYRO_STILL_BAND_DPS` = Stand; Fenster-Mittel wird Nullpunkt, die Drift des Fensters wird aus dem Winkel genommen)
+    und `Gyro` (I2C, FIFO, nur die Hochachse, 200 Hz, ±500 °/s). `Gyro.poll(powered)` -> Winkel in Grad (positiv = rechts) oder None (keine Antwort, FIFO
+    übergelaufen bis `restart()`, Nullpunkt noch nicht gemessen oder unplausibel). Einstellungen `GYRO_*` in `config.py`.
+  - `RealRobot(..., gyro=None)`: fragt das Gyro in jedem `_check()` und in `poll_sensors()` ab; `robot.yaw` (None = Rückfall auf Encoder/Seitenwände, Trace
+    `gyro_ausfall`/`gyro_zurück`). **Sollrichtung** `heading_ref` (Richtung beim Start = 0, jede 90°-Drehung des Explorers addiert 90) plus `heading_trim`
+    (Schätzung aus den Seitenwänden führt ihn mit `GYRO_TRIM_GAIN` nach, begrenzt auf `GYRO_TRIM_MAX_DEG`: der Start stand nicht ganz gerade). Neustart der
+    Sollrichtung bei `start_clock` und `relocated` (nach Lack of Progress gilt die jetzige Richtung als genau ausgerichtet).
+  - **Drehen** (`_rotate_gyro`): normales Tempo bis `turn_lead` Grad vor dem Ziel, dann stromlos, `GYRO_TURN_SETTLE_S` ausrollen, Nachkorrektur bis
+    `GYRO_TURN_RETRIES` bei Abweichung über `GYRO_TURN_TOL_DEG`; `turn_lead` lernt aus dem Überschwingen (nur Drehungen ab 45°). Sicherung über die Encoder
+    (1,6-fache erwartete Strecke), Ausfall mitten in der Drehung = Rest nach Encoder (`_rotate_encoder`). 90°-Drehungen zielen auf die volle Sollrichtung
+    (`_rotate(..., snap=True)`), kleine Korrekturen (Rückzüge, Zentrieren) sind relativ.
+  - **Geradeaus:** ohne Seitenwand (Modus „encoder“) hält die Lenkung die Sollrichtung (`GYRO_HOLD_K` dps je Grad); im Gang (Modus „both“) ersetzt der Winkel
+    zur Sollrichtung (`sin`, höchstens `GYRO_STEER_MAX_DEG`) die aus den Wänden geschätzte Schräge im D-Anteil (`STEER_KD` bleibt); einzelne Wand wie vorher.
+    Nur `forward` (rückwärts unverändert, dort nur das Geradedrehen am Ende nach Gyro). **Am Kachelende** dreht er um die Abweichung zur Sollrichtung
+    (`_gyro_skew`, ab `GYRO_FIX_MIN_DEG`, höchstens `GYRO_FIX_MAX_DEG`), ersetzt die Schätzung aus den Seitenwänden (`HeadingEstimate` läuft weiter und liefert den Trimm).
+  - Trace-Namen neu: `drehen_gyro`, `gedreht_gyro`, `gyro_schräglage`, `gyro_ausfall`, `gyro_zurück`, `gyro_rest_encoder`; Lenkwerte haben `gyro` nur mit Gyro.
+    Hardware-Eingang für Aufzeichnung/Nachrechnen: `gyro.poll(powered)`.
+  - **Simulation:** `SimGyro` (`simulation/sim_hardware.py`) füttert den echten `GyroIntegrator` (Nullpunkt 0,8 °/s, Drift, Rauschen 0,15 °/s, Skalierungsfehler 0,5 % nur mit
+    „Messrauschen“); `SimHardware.gyro_enabled` (Standard `config.GYRO_ENABLED`) schaltet es ab (Vergleichsläufe, Tests des Rückfalls). **Webseite:** Roboter-Ansicht zeigt Richtung
+    zur Sollrichtung, Drehrate, Nullpunkt, Warnung; Aufzeichnung hat das Diagramm „Gyro“. **Aufzeichnung:** `gyro.poll` ist Hardware-Eingang, Kopf hat `gyro`; ältere
+    Aufzeichnungen ohne Gyro rechnen sich weiter nach. `main.py` legt das Gyro an (fehlt es: Warnung, Lauf ohne Gyro, K1 startet trotzdem).
+  - **Erste Wandschätzung des Laufs setzt den Trimm ganz** (`_trim_set`), danach `GYRO_TRIM_GAIN`: der Start steht nie exakt gerade, sonst bliebe der Fehler stehen.
+  - **Einbaulage 2026-12-01:** Hochachse = Z, Board 6,5° schräg (bleibt so, Projektinhaber); das kostet 0,6 % Skalierung (cos 6,5°), die der Faktor `GYRO_SCALE` ausgleicht,
+    wenn er im fertig montierten Zustand eingemessen wird. Z-Nullpunkt ca. 1,2 °/s (X ca. 12 °/s, unbenutzt).
+  - Ursprüngliche Planung (Details):
   - **Dateien:** `hardware/gyro.py` (Treiber) und `tools/test_gyro.py` (Live-Anzeige; findet Achse und Vorzeichen,
     wenn man den Roboter von Hand dreht; misst den Skalierungsfaktor). Ergebnisse als Werte in `config.py`
     (Einbaulage = Achse + Vorzeichen, Skalierungsfaktor).
@@ -954,7 +984,7 @@ Zum Gyro (vor dem Umsetzen klären):
   Schalter `US_SIDES_TOGETHER` (Standard aus, Übersprechen noch ungeprüft) (die Korrektur des Vorzeichens von
   `front_free_cm` in `drive_cm` ist seit 2026-11-17 im Hauptstand, Test `FrontFreeTest`). Beim Übernehmen
   ist `hardware/robot.py` inzwischen aufgeteilt (siehe „Aufteilung in kleinere Module“), die Änderungen müssen von Hand dorthin übertragen werden.
-- [ ] **Gyro MPU-6050** anschließen und umsetzen wie unter „Gyro MPU-6050 – NOCH UMZUSETZEN“ beschrieben:
+- [ ] **Gyro MPU-6050: Code ist fertig (2026-12-01), es fehlt das Einmessen und die Prüfung am echten Roboter** (`python3 call.py --gyro`: Achse, Vorzeichen, Skalierung in `config.py` eintragen, Roboterdienst neu starten, Drehungen und Geradeausfahrt prüfen). Ursprüngliche Aufgabe: anschließen und umsetzen wie unter „Gyro MPU-6050 – NOCH UMZUSETZEN“ beschrieben:
   `hardware/gyro.py`, `tools/test_gyro.py` (Achse, Vorzeichen, Skalierung einmessen; auch über `call.py`), Nutzung im Fahrcode
   (Drehen, Blickrichtung, geradeaus ohne Wände), Nullpunkt nachführen, Rückfall ohne Gyro, Aufzeichnung/Nachrechnen,
   Tests. Vorher die offenen Fragen oben klären.

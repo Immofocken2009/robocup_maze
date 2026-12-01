@@ -66,9 +66,10 @@ class RunLogTest(unittest.TestCase):
         self.assertEqual(head["config"]["TILE_SIZE_CM"], config.TILE_SIZE_CM)
         sources = {r["src"] for r in records if r["k"] == "io"}
         self.assertTrue({"clock.monotonic", "clock.sleep", "motors.positions", "motors.set_dps",
-                         "us.measure", "us.ready", "color.read_raw"} <= sources)
+                         "us.measure", "us.ready", "color.read_raw", "gyro.poll"} <= sources)
+        self.assertTrue(head["gyro"])               # die Simulation läuft mit Gyro
         calcs = {r["what"] for r in records if r["k"] == "calc"}
-        self.assertTrue({"seite", "fahrt", "vorne", "drehen", "schräglage", "plan", "zeit", "wände"} <= calcs)
+        self.assertTrue({"seite", "fahrt", "vorne", "drehen_gyro", "schräglage", "plan", "zeit", "wände"} <= calcs)
         self.assertIn("rückwärts", calcs)       # der Lauf enthält eine Rückwärtsfahrt (Aktion "B")
 
     def test_instrumented_call_passes_keyword_arguments(self):

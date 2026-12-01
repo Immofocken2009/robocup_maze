@@ -7,6 +7,7 @@ const CHART_PANELS = [
   { title: "Ultraschall (cm)", lines: [["vorne", "ink"], ["links", "blue"], ["rechts", "wall"]], cap: 150 },
   { title: "Abweichung von der Mitte (cm)", lines: [["abweichung", "ink"]], zero: true },
   { title: "Motorbefehl (°/s)", lines: [["motor_links", "blue"], ["motor_rechts", "wall"]], zero: true },
+  { title: "Gyro: Richtung zur Sollrichtung (°)", lines: [["gyro", "ink"]], zero: true },
 ];
 const CHART_TITLE = 18, CHART_PLOT = 78, CHART_GAP = 14, CHART_AXIS = 22, CHART_LEFT = 46, CHART_RIGHT = 8;
 const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
@@ -171,6 +172,10 @@ const CALC_TITLES = {
   ergebnis: "Ergebnis der Fahrt",
   plan: "Planung",
   zeit: "Zeitschätzung",
+  "gyro_schräglage": "Schrägstand nach Gyro",
+  gedreht_gyro: "Gedreht nach Gyro",
+  drehen_gyro: "Drehen nach Gyro",
+  gyro_ausfall: "Gyro ausgefallen",
 };
 const MODE_NAMES = { both: "beide Wände", left: "linke Wand", right: "rechte Wand", encoder: "Encoder" };
 const KIND_NAMES = { io: "Hardware", calc: "Rechnung", flow: "Taster", state: "Zustand", log: "Meldung", end: "Ende" };

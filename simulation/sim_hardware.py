@@ -18,6 +18,7 @@ from collections.abc import Callable
 
 import config
 from hardware.color_sensor import COLOR_TO_TILE, ColorSensor, build_calibration, features
+from hardware.gyro import GyroIntegrator
 from hardware.robot import RealRobot
 from hardware.ultrasonic import SIDES, Ultrasonic
 from navigation.maze_map import Dir, Pos, TileType
@@ -34,6 +35,11 @@ TRACK_CM = 4 * config.MOTOR_DEG_PER_90 / config.MOTOR_DEG_PER_CM / math.pi
 US_CONE_DEG = 15.0          # halber Öffnungswinkel des Schallkegels
 US_NOISE_CM = 0.4           # Messrauschen beim Fahren (Standardabweichung, gemessen 2026-11-10: 0,42), wenn eingeschaltet
 US_NOISE_STILL_CM = 0.03    # im Stand (gemessen 2026-11-10: 0,01-0,03)
+GYRO_BIAS_SIM_DPS = 0.8     # Gyro (nur mit Rauschen): Nullpunkt des Chips (roh, MPU-6050 typisch unter 1-2 °/s)
+GYRO_BIAS_DRIFT_DPS_S = 0.002   # Nullpunkt wandert langsam (Temperatur), °/s je Sim-Sekunde
+GYRO_NOISE_DPS = 0.15       # Rauschen je Messung (Standardabweichung, 200 Hz mit Tiefpass)
+GYRO_SCALE_ERR = 0.005      # Skalierungsfehler (Chip dreht 0,5 % zu wenig), bis zum Einmessen ungeprüft
+GYRO_BIAS_START_ERR_DPS = 0.2   # Fehler des Nullpunkts, den der Roboter vor dem Start gemessen hat
 US_DROPOUT = 0.003          # Anteil Messungen ohne Echo, wenn Rauschen eingeschaltet (gemessen 2026-11-10: 0-0,7 %)
 # Schlupf: streut um den eingemessenen Wert (MOTOR_DEG_PER_CM und MOTOR_DEG_PER_90 enthalten den mittleren Schlupf)
 SLIP_MAX = 0.03             # die Ketten rutschen unterschiedlich, bis 3 % Unterschied
@@ -410,6 +416,71 @@ class SimColorSensor:
         pass
 
 
+class SimGyro:
+    """Gyro für die Fahrphysik, gleiche Schnittstelle wie hardware/gyro.Gyro (poll, restart, status, close).
+
+    Jeder poll() zerlegt die vergangene Sim-Zeit in Messungen mit GYRO_RATE_HZ und füttert den echten GyroIntegrator
+    (Nullpunkt-Nachführung eingeschlossen). Die Rohwerte sind mit dem Kehrwert von GYRO_SIGN * GYRO_SCALE vorverzerrt,
+    der Integrator liefert also den wahren Winkel plus Fehler. Der Nullpunkt gilt von Anfang an (Roboter stand vor dem Start still).
+    Mit `noise`: Nullpunkt, Drift, Rauschen und Skalierungsfehler; ohne: perfekt."""
+
+    def __init__(self, body: "SimBody", clock: "SimClock"):
+        self.body = body
+        self.clock = clock
+        self.noise = False
+        self.integrator = GyroIntegrator()
+        self.fault = ""
+        self.overflows = 0
+        self.errors = 0
+        self._bias_true = 0.0
+        self._last_t = clock.monotonic()
+        self._last_heading = body.heading
+        self.apply_noise(False)
+
+    def apply_noise(self, on: bool):
+        """Fehler ein/aus; setzt den Nullpunkt des Roboters wie nach dem Stillstehen vor dem Start."""
+        self.noise = on
+        self._bias_true = GYRO_BIAS_SIM_DPS if on else 0.0
+        self.integrator.bias = self._bias_true + (GYRO_BIAS_START_ERR_DPS if on else 0.0)
+        self.integrator.bias_valid = True
+
+    def restart(self):
+        self.fault = ""
+
+    def poll(self, powered: bool) -> float | None:
+        t, heading = self.clock.monotonic(), self.body.heading
+        dt = t - self._last_t
+        rate_hz = config.GYRO_RATE_HZ
+        if dt <= 1e-9:
+            self._last_heading = heading        # Richtung ohne vergangene Zeit geändert (Test setzt den Körper um): kein Drehen
+        else:
+            n = int(dt * rate_hz + 1e-9)
+            if n >= 1:                          # weniger als eine Messung: Zeit und Drehung bleiben bis zum nächsten poll stehen
+                true_rate = (heading - self._last_heading) * rate_hz / n     # die n Messungen summieren genau die Drehung
+                k = 1.0 / (self.integrator.sign * self.integrator.scale)
+                samples = []
+                for _ in range(n):
+                    meas = true_rate
+                    if self.noise:
+                        self._bias_true += GYRO_BIAS_DRIFT_DPS_S / rate_hz
+                        meas = true_rate / (1 + GYRO_SCALE_ERR) + self.body.rng.gauss(0, GYRO_NOISE_DPS)
+                    samples.append(meas * k + self._bias_true)
+                self.integrator.feed(samples, powered)
+                self._last_t, self._last_heading = t, heading
+        if self.fault or self.integrator.fault:
+            return None
+        return self.integrator.angle if self.integrator.bias_valid else None
+
+    def status(self) -> dict:
+        it = self.integrator
+        text = self.fault or it.fault or ("" if it.bias_valid else "Nullpunkt wird gemessen (Roboter ruhig halten)")
+        return {"angle": round(it.angle, 2), "rate": round(it.rate, 2), "bias": round(it.bias, 3), "ok": not text,
+                "text": text, "overflows": self.overflows, "errors": self.errors}
+
+    def close(self):
+        pass
+
+
 class SimHardware:
     """Nachgebildete Hardware für ein Labyrinth."""
 
@@ -420,11 +491,14 @@ class SimHardware:
         self.motors = SimMotors(self.body)
         self.ultrasonic = SimUltrasonic(self.body, self.clock)
         self.color = SimColorSensor(self.body, self.clock)
+        self.gyro = SimGyro(self.body, self.clock)
+        self.gyro_enabled = config.GYRO_ENABLED    # False: SimDrivingRobot fährt ohne Gyro (Vergleichsläufe)
         self.set_noise(noise)
         self.set_slip(slip)
 
     def set_noise(self, on: bool):
         self.ultrasonic.noise = on
+        self.gyro.apply_noise(on)
 
     def set_slip(self, on: bool):
         self.body.slip_on = on
@@ -452,7 +526,8 @@ class SimDrivingRobot(RealRobot):
     def __init__(self, hardware: SimHardware, controller: SimController | None = None,
                  on_change: Callable[[], None] | None = None):
         super().__init__(hardware.motors, hardware.ultrasonic, hardware.color,
-                         on_change=on_change, clock=hardware.clock)
+                         on_change=on_change, clock=hardware.clock,
+                         gyro=hardware.gyro if hardware.gyro_enabled else None)
         self.controller = controller
         self.actions = 0
 

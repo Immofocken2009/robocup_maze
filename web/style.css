@@ -375,3 +375,5 @@ canvas.cam { width: 100%; height: auto; aspect-ratio: 4 / 3; background: var(--i
 .camfull { position: absolute; right: .4rem; bottom: .4rem; padding: .2rem .55rem; font-size: .8rem; opacity: .85; }
 .camwrap:fullscreen { display: flex; align-items: center; justify-content: center; background: #000; }
 .camwrap:fullscreen canvas.cam { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; }
+
+.bad { color: var(--red); }

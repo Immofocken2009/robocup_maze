@@ -181,6 +181,18 @@ const robot = {
         $(`rs-power-${side}`).textContent = p === null ? "aus" : `${p} %`;
         $(`rm-${side}`).style.width = `${p === null ? 0 : Math.min(100, Math.abs(p))}%`;
       });
+      const gy = se.gyro, gel = $("rs-gyro");
+      if (!gy) {
+        gel.textContent = "nicht verbunden";
+        gel.className = "muted";
+        $("rs-gyro-rate").textContent = "–";
+      } else {
+        const dir = typeof gy.angle === "number" ? gy.angle - (typeof gy.ref === "number" ? gy.ref : 0) : null;
+        gel.textContent = !gy.ok && gy.text ? gy.text : dir === null ? "–" : `${dir.toFixed(1)} °`;
+        gel.className = gy.ok ? "" : "bad";
+        const f = (v) => (typeof v === "number" ? v.toFixed(2) : "–");
+        $("rs-gyro-rate").textContent = `${f(gy.rate)} °/s  /  ${f(gy.bias)} °/s`;
+      }
       const bat = $("rb-battery");
       bat.textContent = se.battery === null ? "–" : `${se.battery.toFixed(2)} V`;
       bat.classList.toggle("low", s.battery_low);

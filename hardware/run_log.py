@@ -158,6 +158,8 @@ class Recorder:
         extra = {"measure": lambda: {"ns": us.last_echo_ns}} if hasattr(us, "last_echo_ns") else None
         self.instrument(us, "us", ["ready", "measure"], extra=extra)
         self.instrument(robot.color, "color", ["read_raw"])
+        if getattr(robot, "gyro", None) is not None:      # Gyro: nur poll entscheidet etwas (restart/status nicht)
+            self.instrument(robot.gyro, "gyro", ["poll"])
         self.instrument(robot, "robot", ["_read_interrupt", "load_settings"], sparse=("_read_interrupt",))
         robot.trace = self.calc
 
@@ -201,7 +203,8 @@ class Recorder:
         color = robot.color
         self.start(path, red_mode=red_mode, corridor_cm=robot.corridor_cm, color_calibration=color.calibration,
                    color_integration_s=color.integration_s, color_warning=color.warning,
-                   us_calibration=robot.us.calibration, us_warning=robot.us.warning)
+                   us_calibration=robot.us.calibration, us_warning=robot.us.warning,
+                   gyro=getattr(robot, "gyro", None) is not None)
 
     def stop(self, **end):
         if self.log is None:
