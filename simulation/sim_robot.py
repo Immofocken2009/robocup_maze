@@ -242,7 +242,7 @@ class SimRobot(RobotInterface):
         self._before()
         if self.world.wall(self.pos, self.dir):
             self._after("Wand vorne", 0.0)
-            return MoveResult(MoveStatus.BLOCKED)
+            return MoveResult(MoveStatus.BLOCKED, measured=True)
         nxt = step(self.pos, self.dir)
         floor = self.world.tiles[nxt]
         if floor in avoid:

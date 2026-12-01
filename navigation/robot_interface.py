@@ -20,6 +20,7 @@ class MoveStatus(Enum):
 class MoveResult:
     status: MoveStatus
     floor: TileType | None = None   # Boden der neuen Kachel (OK) bzw. der erkannten Kachel (AVOIDED)
+    measured: bool = False          # BLOCKED: Wand vorne schon VOR der Fahrt gemessen (keine Fahrt, kein Festfahren)
 
 
 class RobotInterface(ABC):

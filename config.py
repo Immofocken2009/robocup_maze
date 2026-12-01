@@ -92,6 +92,8 @@ FRONT_TRUST_CM = 100.0      # Wand vorne weiter weg als das: nur nach Encoder fa
 STALL_S = 1.0               # Ketten drehen sich trotz Fahrbefehl so lange nicht: blockiert
 STALL_DEG = 6.0             # weniger Encoder-Bewegung (beide Ketten zusammen) gilt als Stillstand
 FORWARD_TOLERANCE_CM = 8.0  # der Abstand vorne darf die Kachelstrecke um höchstens so viel ändern
+FRONT_JUMP_CM = 15.0        # der Abstand vorne wächst um mehr als so viel gegen die Fahrt: anderes Echo (Lücke), danach zählen nur noch Werte unter FRONT_FAR_CM für den Halt
+FRONT_FAR_CM = 45.0         # nach einem Sprung zählen Messungen vorne darüber nicht mehr für den Haltepunkt
 
 # PD-Regler beim Geradeausfahren. In der Fahrphysik-Simulation mit Rauschen/Schlupf vorab eingestellt,
 # auf dem echten Feld nachstellen (Simulation kennt die Maße, aber nicht das echte Fahrverhalten).
@@ -235,6 +237,9 @@ PLAN_COST_BACKWARD = MOVE_BACK_TIME_S + PLAN_BACK_PENALTY_S   # eine Kachel rüc
 PLAN_COST_BLUE_REVISIT = 150.0  # bereits besuchte blaue Kachel erneut befahren: stark meiden (in Sekunden, wie die anderen Kosten)
 PLAN_COST_SUSPECT = 30.0        # vorwärts über eine Kante, auf der der Roboter schon einmal blockiert war: Umweg bis 30 s lohnt sich
 WALL_AFTER_BLOCKED = 2          # so oft "blockiert" auf einer bekannt offenen Kante (Zielkachel besucht) bis sie als Wand gilt
+LOCATE_MISMATCH = 2          # so viele bekannte Kanten einer besuchten Kachel widersprechen der Messung: Position wird verdächtigt (Wandmuster-Abgleich)
+LOCATE_RADIUS = 2            # nur besuchte Kacheln bis zu so vielen Kacheln (Manhattan) von der angenommenen Position kommen in Frage
+LOCATE_MIN_EDGES = 2         # die passende Kachel muss mindestens so viele bekannte Kanten haben (sonst zu wenig Beleg)
 WALL_VOTE_HARD = 3              # Stimmenzähler einer Kante: Messung Wand +1, offen -1, begrenzt auf +-3; harte Setzung (blockiert) = +-3
 
 # --- Zufallslabyrinth --------------------------------------------------------

@@ -253,7 +253,7 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
   `set_wall` ist die harte Setzung (Zähler ±3: BLOCKED-Wände, Tests). Der Explorer trägt in `_sense_walls` immer alle drei Messungen als Stimmen ein
   (auch bei bekannten Kanten); ein befahrenes `forward`/`backward` OK ist sicher offen (harte Setzung −3 statt nur einer Stimme, Abweichung von der
   Vorgabe: er ist physisch durchgefahren). Eine Gegenstimme gegen eine bekannte Kante zählt als Widerspruch, die zweite kippt sie (Log „Wand bei (x,y) nach N korrigiert: jetzt offen/Wand“).
-  Wiederbesuche messen nur Kacheln in `explorer.resense` (Menge, kostet ca. 0,7 s je Messung; Widerspruch = Gegenstimme gegen eine bekannte Kante, „Blockiert“
+  **Seit 2026-11-18 misst jeder Wiederbesuch bei der Ankunft die Wände und gleicht sie mit der Karte ab (siehe „Wandmuster-Abgleich“);** vorher nur Kacheln in `explorer.resense` (Menge, kostet ca. 0,7 s je Messung; Widerspruch = Gegenstimme gegen eine bekannte Kante, „Blockiert“
   auf bekannt offener Kante oder Bodentyp-Widerspruch: beide Nachbarkacheln bzw. Kachel und Ziel kommen hinein; `_sense_walls` entfernt die gemessene Kachel);
   nach Lack of Progress kommt die Checkpoint-Kachel hinein und `resume` misst sie neu. Frontier und Planung folgen automatisch. Nicht auf dem echten Roboter geprüft.
 - **Später:** Rampen/Etagen (dritte Koordinate), Opfererkennung
@@ -574,6 +574,23 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
   (Zurückdrehen bei allen Ausgängen, Geradedrehen vor dem 2. Rückzug). Der Gewinn kommt aus den Rückzugsstufen (alle Varianten mit ihnen um 83 %), die
   Seitenwert-Begrenzung hält die Widersprüche niedrig. Der Encoder-Filter spielt in der Simulation keine Rolle (kein Lesefehler nachgebildet). **Nicht auf dem echten
   Roboter geprüft.**
+- **Wandmuster-Abgleich, BLOCKED ohne Fahrt, Freigabe, Haltepunkt-Sprung** (entschieden 2026-11-18, Vorgabe Projektinhaber: „bau den Rest ein“, nach dem Befund des Laufs 15:13, siehe „Offene Fragen“):
+  - **Abgleich bei jeder Ankunft auf einer besuchten Kachel** (`Explorer._check_tile`): die Wände werden gemessen (`read_walls`, vorne meist gratis aus `_front_fresh`) und mit den bekannten Kanten der
+    Karte verglichen. Widersprechen mindestens `LOCATE_MISMATCH` (2) Kanten, sucht `_locate` unter den besuchten Kacheln bis `LOCATE_RADIUS` (2, Manhattan) eine, deren bekannte Kanten (mindestens
+    `LOCATE_MIN_EDGES` 2) alle zur Messung passen. **Genau eine** passende Kachel: Position wird dorthin korrigiert („Position korrigiert: A -> B (Wandmuster passt dort)“, `explorer.relocations`, Trace `abgleich`, die
+    Kacheln kommen in die Widerspruchsliste), `_forward` gibt False zurück (neu planen). Keine oder mehrere (z.B. gleiche Gänge): Position bleibt, die Messung zählt nur als Stimmen (wie bisher).
+    Grund: Fehler der Wegstrecke (Fahrten endeten zu kurz/zu weit) verschieben die angenommene Position um eine Kachel, die Karte passt dann nicht mehr zu den Sensoren. Die Blickrichtung wird als richtig angenommen
+    (Drehungen sind genau; mit Gyro später ohnehin). Der Abgleich kostet bei jedem Wiederbesuch eine Seitenmessung.
+  - **BLOCKED vor der Fahrt** (`MoveResult.measured` = True: `RealRobot.forward` meldet Wand vorne unter `WALL_THRESHOLD_CM` schon vor dem Losfahren, auch `SimRobot`): zählt **nicht** in `mark_blocked`
+    (zwei gleiche Messungen ohne Fahrt sind keine zwei Belege; im Lauf 15:13 trugen sie in 0,24 s die einzige Verbindung als Wand ein). Stattdessen `_check_tile` (frisch messen, Abgleich, ggf. Position
+    korrigieren); bleibt die Position, gilt die frische Messung: Kante wird Wand (hart), Eintrag in `explorer.block_walls`. Das Festfahren (Stillstand, BLOCKED ohne `measured`) behält die Regel „erst beim 2. Mal Wand“.
+  - **Freigabe statt Abbruch** (`Explorer._relax_map`): findet der Explorer keinen Weg (zu einer Grenzkachel oder zum Start), werden durch BLOCKED gesetzte Wände auf Kanten, über die er schon gefahren ist (`explorer.traversed`),
+    einmal je Kante wieder als offen angenommen (`explorer.relaxed`), die Kacheln kommen in `resense`, dann wird neu geplant. Erst wenn das nichts bringt, endet der Lauf wie bisher mit „abgebrochen“.
+  - **Haltepunkt-Sprung** (`RealRobot.forward`): wächst der Abstand vorne um mehr als `FRONT_JUMP_CM` (15) gegen die Fahrt (anderes, fernes Echo durch eine Lücke, liegt nicht im Kachelraster), zählen danach Messungen
+    über `FRONT_FAR_CM` (45) nicht mehr für den Haltepunkt (`stop_at` bleibt); Messungen darunter (Wand wirklich nah) zählen wie immer. Vorher fiel `stop_at` auf die Toleranzgrenze (22 cm): Fahrten endeten
+    8-11 cm zu kurz, die nächste ebenso zu weit. Nur `forward` (nicht `backward`); zurückgesetzt nach jedem Rückzug. Tests `FarEchoTest`.
+  - **Simulation** (Kachelweiser `SimRobot`, heimlich zwei Kacheln statt einer bei der n-ten Fahrt): „einfach“ mit Abgleich 5 von 5 Läufen fertig, ohne Abgleich 0 von 5 (abgebrochen), „offener_raum“ und „sonderboeden“ unverändert
+    (offener Raum: gleiche Muster, nicht eindeutig). Fahrphysik-Matrix siehe unten. **Nicht auf dem echten Roboter geprüft.** Tests `PositionCheckTest`, `FarEchoTest`.
 - **Reiter „Einstellungen“ (Lenkung)** (entschieden 2026-11-10, Vorgabe Projektinhaber): fünfter Reiter, stellt die Stärke der
   Lenkung beim Geradeausfahren ein: `STEER_KP` (Lenkstärke), `STEER_KD` (Dämpfung), `STEER_MAX_DPS` (größte Lenkung),
   `STEER_SLEW_DPS_PER_CM` (Lenkänderung); Liste, Bereiche und Hilfetexte in `config.STEER_SETTINGS`. Regler + Zahlenfeld,

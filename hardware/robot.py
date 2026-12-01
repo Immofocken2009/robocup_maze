@@ -286,10 +286,12 @@ class RealRobot(RobotInterface):
         values, front, source = self._start_values()
         if front is not None and front < config.WALL_THRESHOLD_CM:
             self.set_action("Wand vorne", f"{front:.1f} cm")
-            return MoveResult(MoveStatus.BLOCKED)
+            return MoveResult(MoveStatus.BLOCKED, measured=True)
         stop_at = stop_distance(front, 0.0)
         last_grid = stop_at                     # Raster der letzten Messung vorne (None = keine Wand in Reichweite)
         grid_hist: deque[float] = deque([] if stop_at is None else [stop_at], maxlen=config.FRONT_STOP_MEDIAN)
+        prev_front: tuple[float, float] | None = None if front is None else (0.0, front)    # (gefahrene cm, Abstand vorne) der letzten Messung
+        far_echo = False                        # das Echo vorne sprang nach oben (anderes, weiter entferntes Ziel): ferne Werte zählen nicht mehr
         stop_text = "Halt nach Abstand vorne" if stop_at is not None else "Halt nach Encoder"
         stop_at = stop_at or config.TILE_SIZE_CM
         self.trace("vorwärts", vorne=front, halt_bei=stop_at, halt_nach=stop_text, gang=self.corridor_cm, vorne_quelle=source)
@@ -346,8 +348,14 @@ class RealRobot(RobotInterface):
                 if side == "front":
                     grid = stop_distance(cm, travelled)
                     last_grid = grid
-                    if grid is not None:            # Median der letzten Rasterwerte: ein Störimpuls verschiebt den Halt nicht
-                        grid_hist.append(grid)
+                    if cm is not None:
+                        # Sprung nach oben: der Abstand wuchs, statt mit der Fahrt zu sinken (Echo von einer anderen, weiter entfernten Wand
+                        # durch eine Lücke). Solche fernen Werte liegen nicht im Kachelraster und setzten den Halt an die Toleranzgrenze.
+                        if prev_front is not None and cm > prev_front[1] - (travelled - prev_front[0]) + config.FRONT_JUMP_CM:
+                            far_echo = True
+                        prev_front = (travelled, cm)
+                    if grid is not None and not (far_echo and cm > config.FRONT_FAR_CM):
+                        grid_hist.append(grid)      # Median der letzten Rasterwerte: ein Störimpuls verschiebt den Halt nicht
                         stop_at = stop_median(grid_hist)
                     self.trace("vorne", cm=cm, gefahren=travelled, raster=grid, halt_bei=stop_at, median=stop_at)
                     if grid is not None and not slipping:
@@ -408,6 +416,7 @@ class RealRobot(RobotInterface):
                 heading.at = base
                 front_hist.clear()
                 grid_hist.clear()
+                prev_front, far_echo = None, False
                 if front is not None and last_grid is not None and not full:   # der Abstand vor der Fahrt bleibt Bezug der
                     front_hist.append((0.0, front))                                # Fortschrittsprüfung am Ende
                 slipping = False

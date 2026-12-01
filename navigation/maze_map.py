@@ -59,6 +59,8 @@ class MazeMap:
         other = step(pos, d)
         return (pos, other) if pos <= other else (other, pos)
 
+    edge = _edge        # öffentlicher Name: Schlüssel einer Kante (Kachelpaar, kleinere zuerst)
+
     def set_wall(self, pos: Pos, d: Dir, present: bool):
         """Harte Setzung (blockiert, Laden, Tests): Zähler auf +-WALL_VOTE_HARD."""
         edge = self._edge(pos, d)

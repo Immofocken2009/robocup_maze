@@ -399,6 +399,44 @@ class StopMedianTest(unittest.TestCase):
         self.assertLess(body.x, 26.0)           # stoppt sofort, 7 cm zu kurz
 
 
+class FarEchoUltrasonic(FakeUltrasonic):
+    """Vorne ab `at_x` cm Fahrt ein weit entferntes, nicht im Kachelraster liegendes Echo (Wand durch eine Lücke schräg getroffen)."""
+
+    def __init__(self, body, at_x, echo_cm):
+        super().__init__(body)
+        self.at_x, self.echo_cm = at_x, echo_cm
+
+    def measure(self, side):
+        if side == "front" and self.body.x >= self.at_x:
+            cm = self.echo_cm - (self.body.x - self.at_x)      # das ferne Ziel rückt mit der Fahrt heran (sonst wäre es „Rutschen“)
+            self.last[side] = cm
+            return cm
+        return super().measure(side)
+
+
+class FarEchoTest(unittest.TestCase):
+    """Springt der Abstand vorne nach oben (anderes, fernes Echo), zählen ferne Werte nicht mehr für den Haltepunkt: vorher fiel er auf
+    die Toleranzgrenze (22 cm) und die Fahrt endete 8-11 cm zu kurz (Lauf 2026-11-18 15:13)."""
+
+    def drive(self):
+        body = Body(wall_cm=FACE + TILE)                    # Wand genau eine Kachel voraus: richtig ist Halt bei 30 cm
+        us = FarEchoUltrasonic(body, 8.0, 77.0)
+        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        with mock.patch.object(config, "ARRIVE_FIX_MAX_CM", 0.0):
+            result = robot.forward(set())
+        return body, result
+
+    def test_far_echo_does_not_move_the_stop(self):
+        body, result = self.drive()
+        self.assertIs(result.status, MoveStatus.OK)
+        self.assertAlmostEqual(body.x, TILE, delta=2.5)
+
+    def test_without_the_guard_it_stops_short(self):
+        with mock.patch.object(config, "FRONT_JUMP_CM", 10**6):
+            body, _ = self.drive()
+        self.assertGreater(abs(body.x - TILE), 4.0)
+
+
 class RelocatedTest(unittest.TestCase):
     def test_clears_values_of_the_old_place(self):
         robot = make_robot(Body(wall_cm=None))

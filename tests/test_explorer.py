@@ -259,6 +259,106 @@ class BlockedEdgeTest(unittest.TestCase):
         self.assertEqual(explorer.contradictions, 0)
 
 
+class PositionCheckTest(unittest.TestCase):
+    """Wandmuster-Abgleich bei der Ankunft (Lauf 2026-11-18 15:13: Position eine Kachel falsch, spiegelbildliche Muster) und die
+    „Blockiert“-Behandlung ohne Fahrt."""
+
+    def setUp(self):
+        robot = SimRobot(corridor_world(), time_limit_s=NO_LIMIT)
+        self.explorer = Explorer(robot, time_limit_s=NO_LIMIT)
+        self.robot = robot
+
+    def tile(self, pos, n=None, e=None, s=None, w=None):
+        m = self.explorer.maze
+        m.mark_visited(pos, TileType.NORMAL)
+        for d, value in ((Dir.N, n), (Dir.E, e), (Dir.S, s), (Dir.W, w)):
+            if value is not None:
+                m.set_wall(pos, d, value)
+
+    def run_case(self, measured, pos=(-2, 1)):
+        self.explorer.pos, self.explorer.heading = pos, Dir.N
+        self.robot.read_walls = lambda: measured
+        return self.explorer._check_tile()
+
+    def build_run_situation(self):
+        # Karte wie im Lauf: (-2,1) kennt Nord offen, Ost Wand, West offen; (-2,2) hat Nord- und Westwand, Ost offen
+        self.tile((-2, 0), n=False)
+        self.tile((-2, 1), n=False, e=True, w=False)
+        self.tile((-2, 2), n=True, e=False, w=True, s=False)
+
+    def test_mirrored_pattern_relocates_to_the_matching_neighbour(self):
+        self.build_run_situation()
+        # gemessen (Blick Nord): vorne Wand, links (West) Wand, rechts (Ost) offen: passt zu (-2,2), nicht zu (-2,1)
+        corrected = self.run_case({"front": True, "left": True, "right": False})
+        self.assertTrue(corrected)
+        self.assertEqual(self.explorer.pos, (-2, 2))
+        self.assertEqual(self.explorer.relocations, 1)
+        self.assertTrue(any("Position korrigiert" in e for e in self.explorer.events), list(self.explorer.events))
+
+    def test_matching_pattern_keeps_the_position(self):
+        self.build_run_situation()
+        corrected = self.run_case({"front": False, "left": False, "right": True})
+        self.assertFalse(corrected)
+        self.assertEqual(self.explorer.pos, (-2, 1))
+        self.assertEqual(self.explorer.relocations, 0)
+
+    def test_single_mismatch_is_only_a_vote(self):
+        self.build_run_situation()
+        corrected = self.run_case({"front": True, "left": False, "right": True})   # nur Nord widerspricht
+        self.assertFalse(corrected)
+        self.assertEqual(self.explorer.pos, (-2, 1))
+
+    def test_ambiguous_pattern_does_not_relocate(self):
+        self.build_run_situation()
+        self.tile((-3, 1), n=True, e=False, w=True)                 # zweite Kachel mit demselben Muster wie (-2,2) (Kante zu (-2,1) bleibt offen)
+        corrected = self.run_case({"front": True, "left": True, "right": False}, pos=(-2, 1))
+        self.assertFalse(corrected)
+        self.assertEqual(self.explorer.pos, (-2, 1))
+
+    def test_no_matching_tile_nearby_does_not_relocate(self):
+        self.build_run_situation()
+        corrected = self.run_case({"front": True, "left": True, "right": True})    # passt zu keiner bekannten Kachel
+        self.assertFalse(corrected)
+        self.assertEqual(self.explorer.pos, (-2, 1))
+
+    def test_measured_block_counts_once_and_sets_wall(self):
+        """Wand vorne vor der Fahrt gemessen (keine Fahrt): kein Zähler „Blockiert 1/2“, die frische Messung gilt."""
+        class Measured(SimRobot):
+            def forward(self, avoid):
+                return MoveResult(MoveStatus.BLOCKED, measured=True)
+
+        robot = Measured(corridor_world(), time_limit_s=NO_LIMIT)
+        explorer = Explorer(robot, time_limit_s=NO_LIMIT)
+        for y in range(2):
+            explorer.maze.mark_visited((0, y), TileType.NORMAL)
+        explorer.maze.set_wall((0, 0), Dir.N, False)
+        explorer.pos, explorer.heading = (0, 0), Dir.N
+        robot.read_walls = lambda: {"front": True, "left": True, "right": True}
+        self.assertFalse(explorer._forward())
+        self.assertIs(explorer.maze.wall((0, 0), Dir.N), True)
+        self.assertEqual(explorer.maze.blocked((0, 0), Dir.N), 0)
+        self.assertTrue(any("Wand gemessen" in e for e in explorer.events), list(explorer.events))
+
+    def test_relax_map_frees_a_traversed_edge_once(self):
+        explorer = self.explorer
+        for y in range(3):
+            explorer.maze.mark_visited((0, y), TileType.NORMAL)
+        explorer.maze.set_wall((0, 1), Dir.N, True)
+        explorer.block_walls.append(((0, 1), Dir.N))
+        explorer.traversed.add(explorer.maze.edge((0, 1), Dir.N))
+        self.assertTrue(explorer._relax_map())
+        self.assertIs(explorer.maze.wall((0, 1), Dir.N), False)
+        explorer.maze.set_wall((0, 1), Dir.N, True)                 # wieder Wand gemessen: nicht noch einmal freigeben
+        self.assertFalse(explorer._relax_map())
+        self.assertIs(explorer.maze.wall((0, 1), Dir.N), True)
+
+    def test_relax_ignores_edges_never_driven(self):
+        explorer = self.explorer
+        explorer.maze.set_wall((0, 0), Dir.N, True)
+        explorer.block_walls.append(((0, 0), Dir.N))
+        self.assertFalse(explorer._relax_map())
+
+
 class WallVoteTest(unittest.TestCase):
     """Wände mit Stimmen: jede Messung zählt, Widersprüche korrigieren die Karte."""
 
@@ -298,14 +398,14 @@ class WallVoteTest(unittest.TestCase):
         explorer._sense_walls()
         self.assertIs(explorer.maze.wall((0, 0), Dir.N), False)
 
-    def test_revisit_measures_only_after_contradiction(self):
+    def test_revisit_always_measures_and_checks_pattern(self):
+        """Seit 2026-11-18 wird jede besuchte Kachel bei der Ankunft gemessen (Wandmuster-Abgleich), nicht nur nach einem Widerspruch."""
         robot, explorer = self.scripted([])
         explorer.run()
-        first = robot.calls
         self.assertEqual(explorer.contradictions, 0)
-        self.assertEqual(first, 2 + 2)                  # Start (2 Messungen) + zwei neue Kacheln, keine Wiederbesuche
-        # Wiederbesuch: nur eine Kachel in resense wird neu gemessen
-        for marked, extra in (({(0, 0)}, True), ({(5, 5)}, False)):
+        self.assertEqual(explorer.relocations, 0)
+        self.assertGreaterEqual(robot.calls, 2 + 2)             # Start (2 Messungen) + zwei neue Kacheln, dazu die Wiederbesuche
+        for marked in ({(0, 0)}, {(5, 5)}):
             robot2, explorer2 = self.scripted([])
             explorer2.run()
             explorer2.resense = set(marked)
@@ -313,7 +413,7 @@ class WallVoteTest(unittest.TestCase):
             explorer2.pos, explorer2.heading = (0, 1), Dir.N
             robot2.pos, robot2.dir = (0, 1), Dir.N
             explorer2._forward(backward=True)                   # zurück auf die besuchte Kachel (0, 0)
-            self.assertEqual(robot2.calls, calls + (1 if extra else 0))
+            self.assertEqual(robot2.calls, calls + 1)
             self.assertNotIn((0, 0), explorer2.resense)
 
     def test_contradiction_marks_both_tiles(self):

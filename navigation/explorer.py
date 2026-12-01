@@ -35,6 +35,10 @@ class Explorer:
         self.contradictions = 0         # Widersprüche zwischen Karte und Messung (Folge: die betroffenen Kacheln werden beim Wiederbesuch neu gemessen)
         self.durations: dict[str, tuple[float, int]] = {}   # gemessene Dauer je Art ("F", "B", "T"): (Summe in s, Anzahl)
         self.resense: set[Pos] = set()  # Kacheln, deren Wände beim nächsten Besuch neu gemessen werden (Widerspruch, Lack of Progress)
+        self.traversed: set[tuple[Pos, Pos]] = set()        # Kanten, über die er gefahren ist (waren sicher offen)
+        self.block_walls: list[tuple[Pos, Dir]] = []        # durch „Blockiert“ als Wand eingetragene Kanten (für die Freigabe, wenn kein Weg bleibt)
+        self.relaxed: set[tuple[Pos, Pos]] = set()          # schon einmal wieder freigegebene Kanten (je Kante nur einmal)
+        self.relocations = 0            # wie oft die Position über das Wandmuster korrigiert wurde
 
     # --- Hauptablauf ----------------------------------------------------------
 
@@ -82,6 +86,8 @@ class Explorer:
             self.trace("plan", position=self.pos, blick=self.heading.name, ziele=sorted(targets),
                        aktionen="".join(actions) if actions is not None else None)
             if actions is None:
+                if self._relax_map():
+                    continue
                 self._log("Keine Grenzkachel erreichbar")
                 self.stop_reason = f"keine Grenzkachel erreichbar ({len(targets)} Ziele)"
                 break
@@ -121,6 +127,8 @@ class Explorer:
         while self.pos != START:
             actions = plan_path(self.maze, self.pos, self.heading, {START})
             if actions is None:
+                if self._relax_map():
+                    continue
                 self._log("Kein Weg zum Start bekannt")
                 return
             self._execute(actions)
@@ -177,13 +185,21 @@ class Explorer:
             if known_open:
                 self._contradiction(self.pos, target)   # Karte sagte „offen“
             where = f"{'hinten ' if backward else ''}bei {self.pos}"
+            if result.measured:
+                # Wand vorne schon vor der Fahrt gemessen (nicht festgefahren): eine zweite Fahrt liefert dieselbe Messung, also nicht zählen.
+                # Stattdessen frisch messen und das Wandmuster mit der Karte abgleichen: stimmt es nicht, ist die Position falsch.
+                if known_open:
+                    self._log(f"Wand gemessen bei {self.pos} nach {way.name}, Karte sagte offen")
+                if self._check_tile():
+                    return False
             # Bekannt offene Kante, Zielkachel besucht (er ist dort schon durchgefahren): erst beim zweiten Mal Wand,
             # sonst könnte ein einmaliges Verkeilen den einzigen Heimweg abschneiden.
-            if known_open and target in self.maze.visited and not self.maze.mark_blocked(self.pos, way):
+            elif known_open and target in self.maze.visited and not self.maze.mark_blocked(self.pos, way):
                 self._log(f"Blockiert {where} nach {way.name}, Kante gemieden "
                           f"({self.maze.blocked(self.pos, way)}/{config.WALL_AFTER_BLOCKED})")
                 return False
             self.maze.set_wall(self.pos, way, True)
+            self.block_walls.append((self.pos, way))
             self._log(f"Unerwartete Wand {where}, plane neu")
             return False
         if result.status is MoveStatus.AVOIDED:
@@ -197,6 +213,7 @@ class Explorer:
 
         self.maze.set_wall(self.pos, way, False)    # befahren = sicher offen (harte Setzung)
         self.maze.clear_blocked(self.pos, way)
+        self.traversed.add(self.maze.edge(self.pos, way))
         self.pos = target
         is_new = target not in self.maze.visited
         if is_new:
@@ -205,8 +222,9 @@ class Explorer:
             self._sense_walls()
             if floor is TileType.SILVER:
                 self._log(f"Checkpoint bei {target}")
-        elif target in self.resense:
-            self._sense_walls()                 # Karte hat hier widersprochen: beim Wiederbesuch neu messen
+        elif self._check_tile():
+            self._measured("B" if backward else "F", t0)
+            return False                        # Position über das Wandmuster korrigiert: neu planen
         self._measured("B" if backward else "F", t0)    # ohne das Blau-Warten (estimate_time rechnet es getrennt)
         if self.maze.kind(target) is TileType.SILVER:
             self.last_checkpoint = target
@@ -218,11 +236,71 @@ class Explorer:
 
     # --- Hilfsfunktionen ------------------------------------------------------
 
-    def _sense_walls(self):
+    def _sides(self) -> dict[str, Dir]:
+        return {"front": self.heading, "left": self.heading.left(), "right": self.heading.right()}
+
+    def _mismatches(self, pos: Pos, measured: dict[str, bool]) -> tuple[int, int]:
+        """(Widersprüche, bekannte Kanten) zwischen der Messung und der Karte an `pos` (nur Kanten mit bekanntem Wert zählen)."""
+        known = bad = 0
+        for side, d in self._sides().items():
+            value = self.maze.wall(pos, d)
+            if value is not None:
+                known += 1
+                bad += value != measured[side]
+        return bad, known
+
+    def _locate(self, measured: dict[str, bool]) -> Pos | None:
+        """Besuchte Kachel in der Nähe (höchstens LOCATE_RADIUS Kacheln entfernt), deren bekannte Wände alle zur Messung passen
+        (mindestens LOCATE_MIN_EDGES bekannte Kanten). Mehrere passende Kacheln (z.B. gleiche Gänge) oder keine: None."""
+        found = []
+        for cand in self.maze.visited:
+            dist = abs(cand[0] - self.pos[0]) + abs(cand[1] - self.pos[1])
+            if cand == self.pos or dist > config.LOCATE_RADIUS:
+                continue
+            bad, known = self._mismatches(cand, measured)
+            if bad == 0 and known >= config.LOCATE_MIN_EDGES:
+                found.append(cand)
+        return found[0] if len(found) == 1 else None
+
+    def _check_tile(self) -> bool:
+        """Wände der aktuellen Kachel messen und mit der Karte abgleichen. Widersprechen mindestens LOCATE_MISMATCH bekannte Kanten
+        und passt das Muster zu genau einer besuchten Nachbarkachel, war die Position falsch (Fehler der Wegstrecke): Position
+        korrigieren. Sonst die Messung als Stimmen eintragen. True = Position korrigiert (neu planen)."""
+        measured = self.robot.read_walls()
+        bad, known = self._mismatches(self.pos, measured)
+        cand = None
+        if bad >= config.LOCATE_MISMATCH:
+            cand = self._locate(measured)
+            self.trace("abgleich", position=self.pos, blick=self.heading.name, gemessen=measured, widersprueche=bad, bekannt=known,
+                       passt=cand)
+            if cand is not None:
+                old, self.pos = self.pos, cand
+                self.relocations += 1
+                self._contradiction(old, cand)
+                self._log(f"Position korrigiert: {old} -> {cand} (Wandmuster passt dort)")
+        self._sense_walls(measured)
+        return cand is not None
+
+    def _relax_map(self) -> bool:
+        """Kein Weg mehr: durch „Blockiert“ gesetzte Wände auf Kanten, über die er schon gefahren ist, wieder als offen annehmen
+        (einmal je Kante) und die Kacheln neu messen. True = etwas freigegeben (neu planen)."""
+        freed = False
+        for pos, d in self.block_walls:
+            edge = self.maze.edge(pos, d)
+            if edge in self.traversed and edge not in self.relaxed:
+                self.relaxed.add(edge)
+                self.maze.set_wall(pos, d, False)
+                self.maze.clear_blocked(pos, d)
+                self.resense.update(edge)
+                self._log(f"Kein Weg: Wand bei {pos} nach {d.name} wieder als offen angenommen (er ist dort gefahren)")
+                freed = True
+        return freed
+
+    def _sense_walls(self, measured: dict[str, bool] | None = None):
         """Jede Messung ist eine Stimme für die Kante (Wand +1, offen -1, auch bei schon bekannten Kanten): ein einzelner
         Messfehler kippt nichts, wiederholte Gegenstimmen korrigieren die Karte."""
-        sides = {"front": self.heading, "left": self.heading.left(), "right": self.heading.right()}
-        for side, present in self.robot.read_walls().items():
+        sides = self._sides()
+        for side, present in (measured or self.robot.read_walls()).items():
             d = sides[side]
             if self.maze.wall(self.pos, d) not in (None, present):
                 self._contradiction(self.pos, step(self.pos, d))
