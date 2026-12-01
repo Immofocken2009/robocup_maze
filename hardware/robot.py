@@ -107,6 +107,8 @@ class RealRobot(RobotInterface):
         self._powered = False       # die Motoren sind befohlen (für den Nullpunkt des Gyros: nur im Stand nachführen)
         self._yaw_seen: float | None = None     # letzter brauchbarer Winkel (wenn das Gyro mitten in einer Drehung ausfällt)
         self._yaw_lost = False
+        self.light = 0              # Helligkeit der Identification Light in % (nur Anzeige)
+        self.speed_factor = 1.0     # Fahrtempo vorwärts (Explorer setzt es > 1 auf bekannten Strecken)
 
     # --- Steuerung durch main.py ------------------------------------------------
 
@@ -116,10 +118,13 @@ class RealRobot(RobotInterface):
         self.calibration_s = calibration_s
         self.started_at = self.clock.monotonic()
         self.heading_ref, self.heading_trim, self._trim_set = None, 0.0, False     # der Start steht gerade: die Richtung jetzt ist Sollrichtung 0
+        self._light(0)              # Identification Light aus: jede andere Benutzung als Opfer/Exit ist eine Fehlidentifikation (2027 Final 6.5.1)
 
     def reset(self):
         """Zustand wie nach dem Einschalten (Motoren aus, Uhr steht)."""
         self._float()
+        self.speed_factor = 1.0
+        self._light(-1)             # nach dem Lauf wieder die Firmware
         self.started_at = None
         self._interrupt = None
         self.motion = None
@@ -517,7 +522,7 @@ class RealRobot(RobotInterface):
                 return MoveResult(MoveStatus.BLOCKED)
 
             # Wie weit noch? Haltepunkt aus der letzten Messung vorne (Encoder begrenzt ihn)
-            remaining = stop_at - travelled - config.FORWARD_STOP_LEAD_CM     # Nachlauf nach dem Abschalten: früher abschalten
+            remaining = stop_at - travelled - config.FORWARD_STOP_LEAD_CM * self.speed_factor     # Nachlauf nach dem Abschalten: früher abschalten
             if remaining <= 0:
                 if last_grid is not None and travelled >= config.PROGRESS_MIN_CM:
                     # Fortschrittsprüfung: ist der Abstand vorne über die Fahrt wirklich gesunken? Rutschende Ketten zählen Encoderstrecke
@@ -530,7 +535,7 @@ class RealRobot(RobotInterface):
                         continue
                 self.trace("angekommen", gefahren=travelled, halt_bei=stop_at)
                 break
-            speed = config.DRIVE_SPEED_DPS
+            speed = config.DRIVE_SPEED_DPS * self.speed_factor
             l, r = self.encoders
             corr = steering.hold(travelled, self._eff(l0, r0), herr)
             self.trace("fahrt", gefahren=travelled, halt_bei=stop_at, rest=remaining, tempo=speed,
@@ -794,9 +799,33 @@ class RealRobot(RobotInterface):
             self.clock.sleep(0.05)
 
     def signal_exit(self):
-        # Kein Blinken (Entscheidung Projektinhaber): am Start einfach stehen bleiben.
-        self._begin("steht am Start")
+        """Exit-Bonus (2027 Final 5.6.12): auf der Startkachel still stehen, Identification Light mindestens 5 s an."""
+        self._begin("Exit-Licht")
         self._float()
+        end = self.clock.monotonic() + config.EXIT_LIGHT_S
+        try:
+            while (left := end - self.clock.monotonic()) > 0:
+                if config.EXIT_LIGHT_MODE == "blink":
+                    self._light(config.LIGHT_PERCENT if int(left * 2) % 2 else 0)
+                else:
+                    self._light(config.LIGHT_PERCENT)
+                self._check()
+                self.detail = f"noch {left:.1f} s"
+                self.on_change()
+                self.clock.sleep(0.05)
+        finally:
+            self._light(0)
+        self.set_action("steht am Start")
+
+    def _light(self, percent: int):
+        """Identification Light (BrickPi3-LED). Fehlt `led` (Simulation, Tests) oder gibt der Bus einen Fehler, passiert nichts."""
+        led = getattr(self.motors, "led", None)
+        self.light = percent
+        if led is not None:
+            try:
+                led(percent)
+            except OSError:
+                pass
 
     # --- Bausteine --------------------------------------------------------------
 

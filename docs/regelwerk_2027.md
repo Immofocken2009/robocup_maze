@@ -156,3 +156,7 @@ Keine doppelten Belohnungen (5.6.13). Die Wertung der Runde: normalisiert auf de
 3. **Exit-Bonus** kann hoch sein (alle Opfer × 10 + alle blauen × 10 + Treppen/Rampen × 5) und braucht **Identification Light und 5 s still auf der Startkachel**. Ohne Light entfällt er.
 4. Ein **LoP** kostet 15 Punkte im Zuverlässigkeitsbonus **und** die Zeit; schwarz betreten ist ein LoP.
 5. **Kein Zusatzbonus für Geschwindigkeit**; der Lauf endet beim Exit-Bonus, das Zeitlimit zwingt aber zum rechtzeitigen Heimweg (die Heimzeit wird im Explorer laufend geschätzt).
+
+
+## Nachtrag 2026-12-01: „navigable space“ geklärt
+Forum (Komitee, Wiktor_L): *„The tile is defined as the navigable area for the robot so the wall structures should not be considered for the width.“* → 26–32 cm = Gang, Raster 28–34 cm. Details und Quelle: `drehstrategien.md`. Folge im Code: `TILE_RANGE_CM` = (28, 34).

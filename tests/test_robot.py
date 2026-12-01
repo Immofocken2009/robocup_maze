@@ -246,6 +246,33 @@ class ForwardTest(unittest.TestCase):
         self.assertIs(result.floor, TileType.BLUE)
 
 
+class LightAndSpeedTest(unittest.TestCase):
+    def test_light_off_in_run_and_on_for_exit(self):
+        body = Body(wall_cm=None)
+        robot = make_robot(body)
+        robot.start_clock()
+        self.assertEqual(robot.motors.leds[-1], 0)              # während des Laufs aus
+        self.addCleanup(setattr, config, "EXIT_LIGHT_S", config.EXIT_LIGHT_S)
+        config.EXIT_LIGHT_S = 0.3
+        robot.signal_exit()
+        self.assertIn(config.LIGHT_PERCENT, robot.motors.leds)  # beim Exit an
+        self.assertEqual(robot.motors.leds[-1], 0)              # danach wieder aus
+        robot.reset()
+        self.assertEqual(robot.motors.leds[-1], -1)             # nach dem Lauf Firmware
+
+    def test_fast_on_known_route_is_faster(self):
+        times = {}
+        for factor in (1.0, 1.3):
+            body = Body(wall_cm=None)
+            robot = make_robot(body)
+            robot.speed_factor = factor
+            t0 = time.monotonic()
+            robot.forward(set())
+            times[factor] = time.monotonic() - t0
+            self.assertAlmostEqual(body.x, TILE, delta=2.0)
+        self.assertLess(times[1.3], times[1.0])
+
+
 class TrimTest(unittest.TestCase):
     """Kettenfaktor MOTOR_TRIM_RIGHT: nur beim Geradeausfahren, nicht beim Drehen."""
 

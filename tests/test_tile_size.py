@@ -1,4 +1,4 @@
-"""Kachelgröße am Start ausmessen (Regelwerk 2027 Final 4.1.2: 26-32 cm): Messung aus links + rechts, Median, Festlegen, Rückstellung je Lauf."""
+"""Kachelgröße am Start ausmessen (Regelwerk 2027 Final 4.1.2: Gang 26-32 cm, Raster 28-34 cm): Messung aus links + rechts, Median, Festlegen, Rückstellung je Lauf."""
 import unittest
 
 import config
@@ -78,8 +78,8 @@ class TileSizeTest(unittest.TestCase):
         self.assertEqual(config.TILE_SIZE_CM, 30.0)
 
     def test_result_clamped_to_allowed_range(self):
-        self.measure(*sides_for(25.5))                       # unter 26 (Rauschen): zählt, wird auf 26 begrenzt
-        self.assertAlmostEqual(config.TILE_SIZE_CM, 26.0, places=1)
+        self.measure(*sides_for(27.5))                       # unter 28 (Rauschen): zählt, wird auf 28 begrenzt
+        self.assertAlmostEqual(config.TILE_SIZE_CM, 28.0, places=1)
 
     def test_start_clock_and_new_robot_restore_default(self):
         self.measure(*sides_for(28.0))

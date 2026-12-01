@@ -118,3 +118,24 @@ class BlockedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LinearTilesTest(unittest.TestCase):
+    def test_island_tile_is_floating(self):
+        from navigation.maze_map import Dir, MazeMap, TileType
+        m = MazeMap()
+        # 3x3 komplett gemessen, Außenrand zu, Mitte (1,1) mit eigener freistehender Wand nach Norden: erreichbar, aber nur über Gänge
+        for x in range(3):
+            for y in range(3):
+                m.visited.add((x, y)); m.tiles[(x, y)] = TileType.NORMAL
+                for d in Dir:
+                    m.set_wall((x, y), d, False)
+        for x in range(3):
+            m.set_wall((x, 0), Dir.S, True); m.set_wall((x, 2), Dir.N, True)
+        for y in range(3):
+            m.set_wall((0, y), Dir.W, True); m.set_wall((2, y), Dir.E, True)
+        for d in Dir:
+            m.set_wall((1, 1), d, True)             # Mittelkachel ringsum zu: nicht erreichbar, also weder linear noch betretbar
+        self.assertIn((0, 0), m.linear_tiles())
+        self.assertNotIn((1, 1), m.linear_tiles())
+        self.assertIn((1, 1), m.floating_tiles())

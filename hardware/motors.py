@@ -66,6 +66,10 @@ class Motors:
                 pass            # Lesefehler: nochmal schicken
         log.warning("Motoren melden nach %d Versuchen nicht stromlos", config.MOTOR_FLOAT_TRIES)
 
+    def led(self, percent: int):
+        """Onboard-LED des BrickPi3 (Identification Light): Helligkeit in %, 0 = aus, -1 = zurück an die Firmware."""
+        self.bp.set_led(int(percent))
+
     def battery(self) -> float:
         return self.bp.get_voltage_battery()
 

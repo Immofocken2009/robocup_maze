@@ -58,6 +58,9 @@ class FakeMotors:
 
     float = stop
 
+    def led(self, percent):
+        self.leds = getattr(self, "leds", []) + [percent]
+
 
 class FakeUltrasonic:
     def __init__(self, body: Body):

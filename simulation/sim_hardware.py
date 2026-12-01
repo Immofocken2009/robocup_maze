@@ -351,6 +351,9 @@ class SimMotors:
     def float(self):
         self.body.pending.append((self.body.time + MOTOR_LATENCY_S, [0.0, 0.0], True))
 
+    def led(self, percent: int):
+        self.body.led = percent         # Identification Light (nur Anzeige)
+
     def battery(self) -> float:
         return 12.0
 

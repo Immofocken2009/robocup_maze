@@ -138,3 +138,32 @@ class MazeMap:
                 if nxt not in self.visited and self.is_passable(pos, d):
                     result.add(nxt)
         return result
+
+    def linear_tiles(self, start: Pos = (0, 0)) -> set[Pos]:
+        """Kacheln, die nach der bekannten Karte vom Start aus mit Links- oder Rechtsfolgen erreichbar sind (Regel 3.3.1,
+        schwarze Kacheln zählen als Wand). Unbekannte Kanten gelten als Wand (nur Gemessenes zählt), so ist die Menge eine
+        Untergrenze: eine Kachel, die hier fehlt, ist erst "floating", wenn ihre Umgebung vollständig gemessen ist."""
+        def blocked(p: Pos, d: Dir) -> bool:
+            return self.wall(p, d) is not False or self.kind(step(p, d)) is TileType.BLACK
+
+        result: set[Pos] = set()
+        for first, second in ((Dir.left, Dir.right), (Dir.right, Dir.left)):
+            for start_dir in Dir:
+                pos, d = start, start_dir
+                seen = set()
+                while (pos, d) not in seen:
+                    seen.add((pos, d))
+                    result.add(pos)
+                    for nd in (first(d), d, second(d), d.back()):
+                        if not blocked(pos, nd):
+                            pos, d = step(pos, nd), nd
+                            break
+                    else:
+                        break
+        return result
+
+    def floating_tiles(self, start: Pos = (0, 0)) -> set[Pos]:
+        """Besuchte Kacheln, die nicht linear sind: Opfer dort zählen dreifach (15/30 statt 5/10). Nur sicher, wenn alle vier
+        Kanten der Kachel gemessen sind (sonst könnte eine unbekannte Wand sie zur linearen Kachel machen)."""
+        linear = self.linear_tiles(start)
+        return {p for p in self.visited if p not in linear and all(self.wall(p, d) is not None for d in Dir)}

@@ -15,3 +15,6 @@ Stand 2026-12-01. Regelwerk: **RoboCupJunior Rescue Maze 2027 Final (2026-11-25)
 | [quellen/](quellen/) | Volltext der Regelwerke 2027 (Draft und Final), aus den PDFs extrahiert (CC BY-NC-SA 4.0) |
 
 Die Dokumente werden bei größeren Änderungen am Roboter oder an den Regeln nachgeführt (Regel 2 in `CLAUDE.md`).
+
+- `drehstrategien.md`: „navigable space“ (Forum), Drehkreis, Entwürfe für enge Kacheln und Kurvenfahrt
+- `floating_tiles_strategie.md`: Strategie für Floating Tiles

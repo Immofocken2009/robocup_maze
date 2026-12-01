@@ -186,10 +186,10 @@ CORRIDOR_MAX_CM = CORRIDOR_CM + TILE_SIZE_CM / 2    # links + rechts größer = 
 
 # Kachelgröße am Start ausmessen (Regelwerk 2027 Final 4.1.2: Kacheln 26-32 cm je Feld). Der Roboter steht am Start zwischen zwei Wänden: Gang = links + rechts + Abstand der
 # Seitensensoren (Roboterbreite − 2 · Einbau nach innen), Kachelraster = Gang + Wanddicke. Alles, was vom Raster abhängt (Halteraster, Sollabstände, Gangbreite), wird mit
-# `apply_tile_size` umgestellt. Mehrdeutigkeit der Regel: "Tile ... area is the navigable space" könnte auch den Gang (26-32) meinen, dann wäre das Raster 28-34: beides abgedeckt.
+# `apply_tile_size` umgestellt. Geklärt (Forum 2026-11, siehe docs/regelwerk_2027.md): die 26-32 cm sind der befahrbare Gang, das Raster ist also 28-34 cm; der Drehkreis (25,6 cm) passt immer.
 TILE_AUTO = True                # Kachelgröße am Start messen; False = fest TILE_SIZE_CM
 DEFAULT_TILE_SIZE_CM = 30.0     # Startwert je Lauf (Regelwerke 2016-2026)
-TILE_RANGE_CM = (26.0, 34.0)    # zulässiges Raster (Kachel 26-32 cm als Raster, oder Gang 26-32 cm plus Wand): das Messergebnis wird darauf begrenzt
+TILE_RANGE_CM = (28.0, 34.0)    # zulässiges Raster = Gang 26-32 cm + Wanddicke (Komitee im Forum, Wiktor_L: "The tile is defined as the navigable area for the robot so the wall structures should not be considered for the width"): das Messergebnis wird darauf begrenzt
 TILE_MEASURE_MARGIN_CM = 1.0    # eine einzelne Messung darf um so viel außerhalb liegen (Rauschen), weiter außerhalb ist es kein Gang (offener Raum, Ecke) und zählt nicht
 TILE_SAMPLES = 3                # so viele Messungen zwischen zwei Wänden (Median), danach bleibt das Maß für den Lauf fest
 TILE_APPLY_MIN_DELTA_CM = 0.4   # kleinere Abweichung vom jetzigen Maß wird nicht übernommen (Messrauschen)
@@ -261,7 +261,13 @@ BLUE_WAIT_S = 5.0           # auf blauer Kachel 5 s am Stück stehen (3.2.5)
 TIME_LIMIT_S = 8 * 60       # 8 Minuten pro Spiel inkl. Kalibrieren (5.3.1)
 CALIBRATION_TIME_S = 40.0   # so viel der 8 Minuten ist beim Start schon verbraucht (Kalibrieren), wenn K1 zweimal gedrückt wird
 START_DOUBLE_S = 1.0        # zweiter K1 höchstens so lange nach dem ersten = Start mit Kalibrierzeit (einmal K1 = ohne)
-EXIT_SIGNAL_S = 10.0        # am Start blinken für den Exit-Bonus (5.6.12)
+EXIT_SIGNAL_S = 7.0         # Zeit, die der Heimweg für das Exit-Licht einplant (EXIT_LIGHT_S plus Puffer)
+EXIT_LIGHT_S = 6.0          # am Start still stehen und die Identification Light so lange einschalten (2027 Final 5.6.12: mindestens 5 s)
+EXIT_LIGHT_MODE = "dauer"   # "dauer" = Dauerlicht (so steht es im Final-Regelwerk), "blink" = 500 ms an / 500 ms aus
+LIGHT_PERCENT = 100         # Helligkeit der BrickPi3-LED (Identification Light), 0 = aus; -1 gibt sie an die Firmware zurück
+# Schneller auf bekannten Strecken: Ziel-Kachel schon besucht (Weg frei befahren, Wände bekannt) = höheres Fahrtempo.
+KNOWN_SPEED_FACTOR = 1.3    # Faktor auf DRIVE_SPEED_DPS (1.0 = aus); der Abschalt-Vorhalt wächst mit
+KNOWN_SPEED_AFTER_S = 0.0   # (frei) frühestens ab dieser Spielzeit
 TIME_MARGIN_S = 20.0        # Sicherheitspuffer für den Heimweg
 
 # Punkte (5.6)
