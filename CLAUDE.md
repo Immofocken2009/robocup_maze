@@ -414,6 +414,25 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
   - **Erste Wandschätzung des Laufs setzt den Trimm ganz** (`_trim_set`), danach `GYRO_TRIM_GAIN`: der Start steht nie exakt gerade, sonst bliebe der Fehler stehen.
   - **Einbaulage 2026-12-01:** Hochachse = Z, Board 6,5° schräg (bleibt so, Projektinhaber); das kostet 0,6 % Skalierung (cos 6,5°), die der Faktor `GYRO_SCALE` ausgleicht,
     wenn er im fertig montierten Zustand eingemessen wird. Z-Nullpunkt ca. 1,2 °/s (X ca. 12 °/s, unbenutzt).
+  - **Auswertung der echten Läufe 2026-12-01 15:06 (132 s) und 15:10 (157 s)** (je 18 Kacheln, „fertig“, beide rechnen sich mit Git 50d972a 1:1 nach, auch der Gyro-Eingang;
+    Labyrinthe als `simulation/mazes/real_a.json` und `real_b.json` aus der Karte rekonstruiert, die beiden Läufe hatten verschiedene Wände): **Drehungen** sehr genau (Encoder je Gyrograd
+    entspricht 346-350 statt 345 je 90°, Fehler nach 90° im Mittel 0,1°, p90 1-2,4°), **Drehdauer 2,15 s**. **Gefunden und behoben:** (1) 27 von 31 Kachelende-Korrekturen fuhren nie los
+    (Vorhalt 2,5-2,9° ist Latenz und Ausrollen, größer als die 1-2° Korrektur; drei Versuche ohne Bewegung = 0,43 s je Kachel, ca. 6-7 s je Lauf): jetzt korrigiert er nur Winkel über
+    `max(GYRO_FIX_MIN_DEG, turn_lead + GYRO_FIX_LEAD_MARGIN_DEG)`, und `_rotate_gyro` versucht nichts mehr, wenn der Vorhalt den Rest deckt. (2) Er hielt im Mittel 0,6 cm zu weit vorne (Streuung
+    0,7 cm, 21 von 39 Ankünften unter `TURN_FRONT_MIN_CM` = ein Zentrieren vor der Drehung, 9-11 je Lauf): `FORWARD_STOP_LEAD_CM` (0,7) schaltet früher ab (Test `RetreatLadderTest` setzt ihn 0).
+    Schrägstand am Kachelende im Mittel 1,3-1,6° (max 5,3°), der Trimm bleibt unter 1,5°, die Wandschätzung weicht vom Gyro um 0,3-0,5° ± 1-1,5° ab.
+  - **Simulation an die echten Läufe angepasst (2026-12-01):** `MOTOR_LATENCY_S` 0,03 (Befehle wirken verzögert), `MOTOR_TAU_FLOAT_TURN_S` 0,022 (Ausrollen beim Drehen; echt: 32 °/s in den ersten
+    50 ms, 5,5 °/s danach, nach 0,1 s null; Weg nach dem letzten Gyro-Wert echt 2,9°, Sim 2,5°), `GYRO_LAG_S` 0,012, `GYRO_SCALE_ERR` 0,3 %. **Wichtig:** ein zuerst gewähltes langes Ausrollen (0,067 s) ließ den Gyro-Winkel
+    systematisch hinterherhinken (das Stillstandsfenster erwischte den Auslauf und zog ihn als Nullpunkt ab, bis 18° nach einem Lauf, Sim-Läufe brachen ab): `GYRO_STILL_BAND_DPS` und
+    `GYRO_SETTLE_SAMPLES` sind auf das kurze echte Ausrollen abgestimmt, ein längeres Ausrollen würde den Nullpunkt verfälschen. Standzeit je Kachel stimmt jetzt mit echt überein (ank→Boden 0,08 s,
+    Boden→Wände 0,25 s), Fahrt und Drehung ebenso; Sim-Gesamtzeit auf den echten Labyrinthen 110/116 s gegen echt 132/157 s (der Rest: echte Rückzüge, 9-11 Zentrierungen, die Sim kaum hat).
+  - **Simulation mit dem neuen Modell (Fahrphysik, Drift, Rauschen, Schlupf, Kettenfaktor, Gyro an, 12 Seeds):** einfach 12/12 (100 s), sonderboeden 12/12 (218 s), offener_raum 12/12 (103 s),
+    **gross 12/12 (361 s, ohne Gyro 8/12)**, real_a 12/12 (110 s), real_b 12/12 (116 s), überall 0 Kartenwidersprüche. Relevante Tests alle grün (Fahrcode 135, Simulation/Aufzeichnung 69, Rest 118).
+  - **Kamera in diesen Läufen:** Helligkeit ca. 180 (gut), Kanten fast nie (0 von ca. 400 Bildern), Linien in ca. 25 % der Bilder; die Bildbewegung unterscheidet Fahren (Mittel 2,0, p10 0,3-0,8)
+    von Stehen (0,3-0,5), aber Fahren und Drehen liegen zu dicht beisammen für eine Fortschrittsprüfung allein. Die Kamera wird im Lauf nicht zum Fahren benutzt (Stufe 0).
+  - **Vorschläge, die ich nicht umgesetzt habe (Entscheidung Projektinhaber, Regel 4):** (a) Drehtempo `TURN_SPEED_DPS` 183 → ca. 250: Drehung mit Gyro und gelerntem Vorhalt wäre genau genug, spart ca. 0,5 s je Drehung (ca. 8 s je Lauf);
+    (b) Fahrtempo `DRIVE_SPEED_DPS` 244 höher (Kachel 3,0 s); (c) echte Messung der Kettendrift (`MOTOR_TRIM_RIGHT` steht noch auf 1,0, die Lenkung gleicht im Mittel 0,3-0,6 cm Versatz aus).
+  - Aufzeichnungen vor 2026-12-02 rechnen sich nur mit dem im Kopf genannten Git-Stand nach (Verhalten des Fahrcodes geändert).
   - Ursprüngliche Planung (Details):
   - **Dateien:** `hardware/gyro.py` (Treiber) und `tools/test_gyro.py` (Live-Anzeige; findet Achse und Vorzeichen,
     wenn man den Roboter von Hand dreht; misst den Skalierungsfaktor). Ergebnisse als Werte in `config.py`

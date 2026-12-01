@@ -836,6 +836,7 @@ class RetreatLadderTest(unittest.TestCase):
         """Am Fahrtbeginn keine Wand in Reichweite (Abstand vorne unbekannt), sie taucht erst später auf, dann hängt er: der Rückzug darf
         nicht an dem fehlenden Startwert scheitern (TypeError in der Abstandsreihe, gefunden im Lauf der Testsuite)."""
         body, robot, seen, rotations, backs = self.make(cap=28.0, wall_cm=FACE + 4 * TILE, ultrasonic=FakeUltrasonic)
-        result = robot.forward(set())
+        with mock.patch.object(config, "FORWARD_STOP_LEAD_CM", 0.0):    # der Test prüft den Rückzug, nicht den Haltepunkt (ein Zentimeter früher endet die Fahrt vor dem Festfahren)
+            result = robot.forward(set())
         self.assertTrue(any(what == "rueckzug" for what, _ in seen))
         self.assertIn(result.status, (MoveStatus.OK, MoveStatus.BLOCKED))

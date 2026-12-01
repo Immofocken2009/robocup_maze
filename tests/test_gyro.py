@@ -244,8 +244,11 @@ class RobotGyroTest(unittest.TestCase):
         self.assertAlmostEqual(robot._gyro_skew(None), -3.0)
         gyro.set(-4.0)
         self.assertAlmostEqual(robot._gyro_skew(None), 4.0)
-        gyro.set(config.GYRO_FIX_MIN_DEG)
-        self.assertAlmostEqual(robot._gyro_skew(None), -config.GYRO_FIX_MIN_DEG)
+        threshold = max(config.GYRO_FIX_MIN_DEG, robot.turn_lead + config.GYRO_FIX_LEAD_MARGIN_DEG)   # unter dem Vorhalt fährt die Drehung nicht los
+        gyro.set(threshold)
+        self.assertAlmostEqual(robot._gyro_skew(None), -threshold)
+        gyro.set(threshold * 0.9)
+        self.assertEqual(robot._gyro_skew(None), 0.0)
         gyro.set(40.0)
         self.assertAlmostEqual(robot._gyro_skew(None), -config.GYRO_FIX_MAX_DEG)
 
