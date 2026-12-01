@@ -34,6 +34,16 @@ class ViewerTest(unittest.TestCase):
         _, frame = view.frame_at(view.frame_t[-1])
         self.assertEqual((frame["action"], frame["map"], frame["events"]), ("b", tiles, ["e1"]))
 
+    def test_battery_series(self):
+        from web.server import Recording
+        rec = Recorder()
+        rec.start(self.path)
+        for volt in (8.4, 8.3, None):
+            rec.state({"action": "a", "pose": {"x": 0, "y": 0, "dir": 0}, "sensors": {"battery": volt}})
+        rec.stop()
+        points = Recording(self.path).series["akku"]
+        self.assertEqual([v for _, v in points], [8.4, 8.3])        # ohne Messwert kein Punkt
+
     def test_values_at_time(self):
         from web.server import Recording, _finite
         record(self.path)

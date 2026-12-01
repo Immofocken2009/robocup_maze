@@ -8,6 +8,7 @@ const CHART_PANELS = [
   { title: "Abweichung von der Mitte (cm)", lines: [["abweichung", "ink"]], zero: true },
   { title: "Motorbefehl (°/s)", lines: [["motor_links", "blue"], ["motor_rechts", "wall"]], zero: true },
   { title: "Gyro: Richtung zur Sollrichtung (°)", lines: [["gyro", "ink"]], zero: true },
+  { title: "Akkuspannung (V)", lines: [["akku", "ink"]] },
 ];
 const CHART_TITLE = 18, CHART_PLOT = 78, CHART_GAP = 14, CHART_AXIS = 22, CHART_LEFT = 46, CHART_RIGHT = 8;
 const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];

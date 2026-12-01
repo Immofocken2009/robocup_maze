@@ -58,7 +58,7 @@ class Recording:
         self.frames: list[tuple[float, int, int, int]] = []   # (t, Zeile, Zeile mit map, Zeile mit events)
         self.marks: list[dict] = []                     # Beginn jeder Aktion
         self.counts: dict[str, int] = {}
-        series = {name: [] for name in ("vorne", "links", "rechts", "abweichung", "motor_links", "motor_rechts", "gyro")}
+        series = {name: [] for name in ("vorne", "links", "rechts", "abweichung", "motor_links", "motor_rechts", "gyro", "akku")}
         xs, ys = [0], [0]
         map_line = events_line = -1
         action = None
@@ -112,6 +112,9 @@ class Recording:
                 if isinstance(gyro, dict) and isinstance(gyro.get("angle"), (int, float)):
                     ref = gyro.get("ref")
                     series["gyro"].append([t, gyro["angle"] - (ref if isinstance(ref, (int, float)) else 0)])
+                battery = (msg.get("sensors") or {}).get("battery")
+                if isinstance(battery, (int, float)):
+                    series["akku"].append([t, battery])
                 pose = msg.get("pose") or {}
                 xs.append(pose.get("x", 0))
                 ys.append(pose.get("y", 0))
