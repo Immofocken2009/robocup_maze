@@ -54,10 +54,11 @@ class SensorsBlind(Exception):
 
 class RealRobot(RobotInterface):
     def __init__(self, motors: Motors, ultrasonic: Ultrasonic, color: ColorSensor,
-                 on_change: Callable[[], None] | None = None, clock=time, settings_file=None):
+                 on_change: Callable[[], None] | None = None, clock=time, settings_file=None, gyro=None):
         self.motors = motors
         self.us = ultrasonic
         self.color = color
+        self.gyro = gyro        # hardware/gyro.py oder None (ohne Gyro: Drehen nach Encoder, Schrägstand aus den Seitenwänden)
         self.on_change = on_change or (lambda: None)   # nach jeder Änderung (Anzeige, wird gedrosselt)
         self.trace = lambda what, **values: None        # jeder Rechenschritt (Aufzeichnung, hardware/run_log.py)
         self.clock = clock      # monotonic() und sleep(); die Simulation gibt ihre Sim-Uhr hinein
@@ -91,6 +92,15 @@ class RealRobot(RobotInterface):
         self._enc_last: tuple[float, float] | None = None
         self._enc_bad: list[tuple[float, float]] = []
         self._enc_offset = (0.0, 0.0)
+        # Gyro: aktueller Winkel (Grad, positiv = rechts, None = nicht brauchbar), Sollrichtung (Winkel zum Start + Vielfache von 90)
+        # und Trimm aus den Seitenwänden (der Start stand nicht ganz gerade), gelerntes Vorhalten beim Drehen (Ausrollen)
+        self.yaw: float | None = None
+        self.heading_ref: float | None = None
+        self.heading_trim = 0.0
+        self.turn_lead = config.GYRO_TURN_LEAD_DEG
+        self._powered = False       # die Motoren sind befohlen (für den Nullpunkt des Gyros: nur im Stand nachführen)
+        self._yaw_seen: float | None = None     # letzter brauchbarer Winkel (wenn das Gyro mitten in einer Drehung ausfällt)
+        self._yaw_lost = False
 
     # --- Steuerung durch main.py ------------------------------------------------
 
@@ -98,10 +108,11 @@ class RealRobot(RobotInterface):
         """Uhr starten; calibration_s: so viel der Spielzeit ist schon verbraucht (Kalibrieren)."""
         self.calibration_s = calibration_s
         self.started_at = self.clock.monotonic()
+        self.heading_ref, self.heading_trim = None, 0.0     # der Start steht gerade: die Richtung jetzt ist Sollrichtung 0
 
     def reset(self):
         """Zustand wie nach dem Einschalten (Motoren aus, Uhr steht)."""
-        self.motors.float()
+        self._float()
         self.started_at = None
         self._interrupt = None
         self.motion = None
@@ -112,6 +123,10 @@ class RealRobot(RobotInterface):
         self.front_free_cm = None
         self._front_fresh = None
         self._reset_encoder_check()
+        self.heading_ref, self.heading_trim, self.turn_lead = None, 0.0, config.GYRO_TURN_LEAD_DEG
+        self.yaw, self._yaw_lost = None, False
+        if self.gyro is not None:
+            self.gyro.restart()
         self.set_action("bereit")
 
     def relocated(self):
@@ -123,6 +138,10 @@ class RealRobot(RobotInterface):
         self.front_free_cm = None
         self._front_fresh = None
         self._reset_encoder_check()         # beim Umsetzen von Hand drehen sich die Ketten
+        self.heading_ref, self.heading_trim = None, 0.0     # von Hand gerade hingestellt: die Gyro-Richtung jetzt gilt als genau ausgerichtet
+        self.yaw, self._yaw_lost = None, False
+        if self.gyro is not None:
+            self.gyro.restart()                 # FIFO neu: Lack of Progress dauert länger, als der FIFO puffert
 
     def interrupt(self, reason: str):
         """Von einem anderen Thread: laufende Aktion abbrechen ('stop' oder 'lop')."""
@@ -136,10 +155,15 @@ class RealRobot(RobotInterface):
         self.us.read_all()
         self.color.read_color()
         self.encoders = self.motors.positions()
+        if self.gyro is not None:
+            self._powered = False
+            self.yaw = self.gyro.poll(False)        # im Stand: Nullpunkt nachführen, FIFO leeren
 
     def sensors(self) -> dict:
         color = self.color.last_color
-        return {**self.us.last,
+        gyro = {"gyro": {**self.gyro.status(), "ref": None if self.heading_ref is None else round(self.heading_ref + self.heading_trim, 2)}} \
+            if self.gyro is not None else {}
+        return {**self.us.last, **gyro,
                 "rgbc": list(self.color.last_raw) if self.color.last_raw else None,
                 "color": COLOR_TO_TILE[color].value if color else None,
                 "encoders": [round(e) for e in self.encoders]}
@@ -177,7 +201,7 @@ class RealRobot(RobotInterface):
         self.blind_streak = self.blind_streak + 1 if all(v is None for v in values.values()) else 0
         self.on_change()
         if self.blind_streak >= config.US_BLIND_STOP:
-            self.motors.float()
+            self._float()
             self.trace("ultraschall_blind", streak=self.blind_streak)
             raise SensorsBlind(config.US_BLIND_WARN)
         return self.walls
@@ -300,9 +324,10 @@ class RealRobot(RobotInterface):
         base = 0.0                              # schon gefahrene cm vor l0/r0 (nach dem Zurücksetzen bei Wandkontakt neu gesetzt)
         steering = Steering(self.corridor_cm)
         heading = HeadingEstimate()
+        herr = self._heading_err()              # Abweichung von der Sollrichtung nach Gyro (None ohne Gyro)
         for side in ("left", "right"):          # erste Seitenmessung, zählt nach der zweiten
             cm = values[side] if values is not None else self.us.measure(side)
-            steering.side(side, cm, base, (0.0, 0.0))
+            steering.side(side, cm, base, (0.0, 0.0), herr)
             self.trace("seite", seite=side, cm=cm, gefahren=base, **steering.values())
         tries = 0                               # Rückzüge wegen Schleifen an der Wand, Rutschen vorne oder fehlendem Fortschritt
         front_hist: deque[tuple[float, float]] = deque()    # (gefahrene cm, Abstand vorne) für Festfahren und Fortschritt
@@ -319,6 +344,7 @@ class RealRobot(RobotInterface):
 
         while True:
             self._check()
+            herr = self._heading_err()
             travelled = base + self._travelled(l0, r0)
             l, r = self.encoders
             heading.track(travelled, self._eff(l0, r0))
@@ -331,7 +357,7 @@ class RealRobot(RobotInterface):
                 bad = bad + 1 if tile in avoid else 0
                 self.trace("farbe", boden=tile, meiden=tile in avoid, hintereinander=bad)
                 if bad >= config.COLOR_STOP_COUNT:
-                    self.motors.float()
+                    self._float()
                     self.floor = tile
                     self.set_action(f"{FLOOR_NAMES[tile]} erkannt", "fährt zurück")
                     if abs(retry_angle) >= 0.5:
@@ -363,7 +389,7 @@ class RealRobot(RobotInterface):
                 else:
                     l, r = self.encoders
                     heading.track(travelled, self._eff(l0, r0))
-                    corr = steering.side(side, cm, travelled, self._eff(l0, r0))
+                    corr = steering.side(side, cm, travelled, self._eff(l0, r0), herr)
                     if steering.mode == "both":
                         heading.sample(steering.offset)
                     self.trace("seite", seite=side, cm=cm, gefahren=travelled, schräg_proben=len(heading.samples),
@@ -376,7 +402,7 @@ class RealRobot(RobotInterface):
             touching = steering.sticking(travelled)
             if (touching or slipping) and tries < config.CONTACT_MAX_TRIES:
                 tries += 1
-                self.motors.float()
+                self._float()
                 if touching:
                     name = "links" if touching == "left" else "rechts"
                     self.trace("schleift", seite=touching, gefahren=travelled, versuch=tries)
@@ -428,9 +454,10 @@ class RealRobot(RobotInterface):
                         stop_at = last_grid
                         front_hist.append((base, front))
                     self.trace("neu_gemessen", vorne=front, halt_bei=stop_at)
+                herr = self._heading_err()
                 for side in ("left", "right"):
                     cm = self.us.measure(side)
-                    steering.side(side, cm, base, (0.0, 0.0))
+                    steering.side(side, cm, base, (0.0, 0.0), herr)
                     self.trace("seite", seite=side, cm=cm, gefahren=base, **steering.values())
                 corr, mode = 0.0, steering.mode
                 stall = StallWatch(self.clock)
@@ -439,7 +466,7 @@ class RealRobot(RobotInterface):
 
             # Ketten blockiert (oder schleift/rutscht trotz Zurücksetzen): nicht ewig weiterdrücken, zurück und als Wand melden
             if stall.stalled(self.encoders) or touching or slipping:
-                self.motors.float()
+                self._float()
                 self.trace("blockiert", gefahren=travelled, encoder=self.encoders)
                 self.set_action("Ketten blockiert", "fährt zurück")
                 if abs(retry_angle) >= 0.5:
@@ -456,7 +483,7 @@ class RealRobot(RobotInterface):
                 if last_grid is not None and travelled >= config.PROGRESS_MIN_CM:
                     # Fortschrittsprüfung: ist der Abstand vorne über die Fahrt wirklich gesunken? Rutschende Ketten zählen Encoderstrecke
                     # ohne Weg (Lauf 2026-11-17: Messung 34,6 und danach 34,1 cm nach "einer Kachel"). Messung im Stand.
-                    self.motors.float()
+                    self._float()
                     arrived = self.us.median_fast("front")
                     if self._front_slips(front_hist, travelled, arrived):
                         self.trace("kein_fortschritt", gefahren=travelled, vorne=arrived, anfang=front)
@@ -466,19 +493,19 @@ class RealRobot(RobotInterface):
                 break
             speed = config.DRIVE_SPEED_DPS
             l, r = self.encoders
-            corr = steering.hold(travelled, self._eff(l0, r0))
+            corr = steering.hold(travelled, self._eff(l0, r0), herr)
             self.trace("fahrt", gefahren=travelled, halt_bei=stop_at, rest=remaining, tempo=speed,
                        korrektur=corr, modus=steering.mode, links_dps=speed - corr,
                        rechts_dps=(speed + corr) * config.MOTOR_TRIM_RIGHT)
             if steering.mode != mode:
                 mode = steering.mode
                 self.detail = f"{stop_text}, {STEER_TEXT[mode]}"
-            self.motors.set_dps(*self._straight(speed - corr, speed + corr))
+            self._dps(*self._straight(speed - corr, speed + corr))
             self.motion = {"forward_cm": round(travelled, 1)}
             self.on_change()
             self.clock.sleep(LOOP_S)
 
-        self.motors.float()
+        self._float()
         self.corridor_cm = steering.corridor
         l, r = self.encoders
         heading.track(base + self._travelled(l0, r0), self._eff(l0, r0))
@@ -490,6 +517,9 @@ class RealRobot(RobotInterface):
             fix = -_clamp(skew, config.HEADING_FIX_MAX_DEG)
         elif skew is None and abs(retry_angle) >= config.HEADING_FIX_MIN_DEG:
             fix = -retry_angle                  # kein Wandbezug schätzbar: die bekannte Drehung der Rückzüge zurücknehmen
+        gyro_fix = self._gyro_skew(skew)        # mit Gyro: Winkel zur Sollrichtung statt Schätzung aus den Seitenwänden
+        if gyro_fix is not None:
+            fix = gyro_fix
         self.trace("schräglage", proben=len(heading.samples), geschätzt=skew,
                    encoder_drehung=math.degrees(heading.angle), dreht=fix, rueckzug_winkel=retry_angle)
         if fix:
@@ -603,7 +633,7 @@ class RealRobot(RobotInterface):
             # Rutscht er (Abstand vorne wächst viel weniger als die Encoderstrecke): vorsetzen, weiter; sonst wie blockiert
             if slipping and tries < config.CONTACT_MAX_TRIES:
                 tries += 1
-                self.motors.float()
+                self._float()
                 self.trace("rutscht_zurück", gefahren=travelled, versuch=tries)
                 self.set_action("Rutscht hinten", "setzt vor")
                 self.drive_cm(config.CONTACT_BACK_CM)
@@ -627,7 +657,7 @@ class RealRobot(RobotInterface):
                 continue
 
             if stall.stalled(self.encoders) or slipping:
-                self.motors.float()
+                self._float()
                 self.trace("blockiert", gefahren=travelled, encoder=self.encoders, richtung=-1)
                 self.set_action("Ketten blockiert", "fährt wieder vor")
                 self.drive_cm(distance())
@@ -646,12 +676,12 @@ class RealRobot(RobotInterface):
             if steering.mode != mode:
                 mode = steering.mode
                 self.detail = f"{stop_text}, {STEER_TEXT[mode]}"
-            self.motors.set_dps(*self._straight(-(speed - corr), -(speed + corr)))
+            self._dps(*self._straight(-(speed - corr), -(speed + corr)))
             self.motion = {"forward_cm": -round(travelled, 1)}
             self.on_change()
             self.clock.sleep(LOOP_S)
 
-        self.motors.float()
+        self._float()
         self.corridor_cm = steering.corridor
         heading.track(distance(), self._eff(l0, r0))
         self.rear_free_cm = None        # kein Sensor hinten: unbekannt (Rückraum wird aus dem Abstand vorne geschätzt)
@@ -664,6 +694,9 @@ class RealRobot(RobotInterface):
         fix = 0.0
         if abs(skew) >= config.HEADING_FIX_MIN_DEG:
             fix = -_clamp(skew, config.HEADING_FIX_MAX_DEG)
+        gyro_fix = self._gyro_skew(None)        # mit Gyro: Winkel zur Sollrichtung (die Wandschätzung rückwärts führt den Trimm nicht nach)
+        if gyro_fix is not None:
+            fix = gyro_fix
         self.trace("schräglage", proben=len(heading.samples), geschätzt=skew,
                    encoder_drehung=math.degrees(heading.angle), dreht=fix, richtung=-1)
         if fix:
@@ -713,7 +746,7 @@ class RealRobot(RobotInterface):
 
     def wait(self, seconds: float):
         self._begin("wartet")
-        self.motors.float()
+        self._float()
         end = self.clock.monotonic() + seconds
         while (left := end - self.clock.monotonic()) > 0:
             self._check()
@@ -724,7 +757,7 @@ class RealRobot(RobotInterface):
     def signal_exit(self):
         # Kein Blinken (Entscheidung Projektinhaber): am Start einfach stehen bleiben.
         self._begin("steht am Start")
-        self.motors.float()
+        self._float()
 
     # --- Bausteine --------------------------------------------------------------
 
@@ -743,11 +776,68 @@ class RealRobot(RobotInterface):
         """Taster oder Zeitlimit: anhalten und die Aktion abbrechen."""
         reason = self._read_interrupt()
         if reason:
-            self.motors.float()
+            self._float()
             raise RunStopped if reason == "stop" else LackOfProgress
+        self._gyro_tick()
         if self.started_at is not None and self.time() >= config.TIME_LIMIT_S:
-            self.motors.float()
+            self._float()
             raise TimeUp
+
+    # --- Gyro -------------------------------------------------------------------
+
+    def _dps(self, left: float, right: float):
+        self._powered = True
+        self.motors.set_dps(left, right)
+
+    def _float(self):
+        self._powered = False
+        self.motors.float()
+
+    def _float_state(self):
+        self._powered = False
+
+    def _gyro_tick(self):
+        """Gyro abfragen (bei jedem Schleifendurchlauf, FIFO höchstens ca. 2 s alt). Fällt es aus, fährt er wie ohne Gyro weiter."""
+        if self.gyro is None:
+            return
+        self.yaw = self.gyro.poll(self._powered)
+        if self.yaw is None:
+            if not self._yaw_lost:
+                self._yaw_lost = True
+                self.trace("gyro_ausfall")
+        else:
+            self._yaw_seen = self.yaw
+            if self._yaw_lost:
+                self._yaw_lost = False
+                self.trace("gyro_zurück")
+
+    def _ref(self) -> float | None:
+        """Sollrichtung in Gyro-Grad (Richtung beim Start + Vielfache von 90 + Trimm aus den Seitenwänden); None ohne Gyro."""
+        if self.yaw is None:
+            return None
+        if self.heading_ref is None:
+            self.heading_ref = self.yaw
+        return self.heading_ref + self.heading_trim
+
+    def _heading_err(self) -> float | None:
+        """Wie weit der Roboter von der Sollrichtung abweicht (Grad, positiv = nach rechts gedreht); None ohne Gyro."""
+        ref = self._ref()
+        return None if ref is None else self.yaw - ref
+
+    def _gyro_skew(self, wall_skew: float | None) -> float | None:
+        """Am Fahrtende: Winkel, um den er sich geradedrehen soll (Grad, 0 = nicht drehen), nach Gyro; None ohne Gyro.
+        Eine Schätzung aus den Seitenwänden (zwei Wände, Schrägstand zur Gangrichtung) führt die Sollrichtung nach (Trimm,
+        langsam und begrenzt): so gleicht sich aus, dass der Start nicht ganz gerade stand."""
+        self._gyro_tick()
+        if self._ref() is None:
+            return None
+        if wall_skew is not None:
+            wanted = _clamp(self.yaw - wall_skew - self.heading_ref, config.GYRO_TRIM_MAX_DEG)
+            self.heading_trim += config.GYRO_TRIM_GAIN * (wanted - self.heading_trim)
+        err = self._heading_err()
+        fix = -_clamp(err, config.GYRO_FIX_MAX_DEG) if abs(err) >= config.GYRO_FIX_MIN_DEG else 0.0
+        self.trace("gyro_schräglage", abweichung=err, wand=wall_skew, trimm=self.heading_trim, dreht=fix)
+        return fix
 
     def _read_interrupt(self) -> str | None:
         """Unterbrechung durch einen Taster (eigene Methode, damit die Aufzeichnung sie mitschreibt)."""
@@ -815,15 +905,80 @@ class RealRobot(RobotInterface):
         self._wall_values = None
         self._center_before_turn(values)
         self.set_action("dreht rechts" if direction > 0 else "dreht links")
-        self._rotate(direction * 90)
+        self._rotate(direction * 90, snap=True)
 
-    def _rotate(self, deg: float):
-        """Auf der Stelle über die Encoder drehen, positiv = rechts."""
+    def _rotate(self, deg: float, snap: bool = False):
+        """Auf der Stelle drehen, positiv = rechts. Mit Gyro nach Winkel, sonst über die Encoder. snap: eine 90°-Drehung des Explorers,
+        sie zielt auf die nächste volle Sollrichtung (Fehler summieren sich nicht), sonst relativ zur jetzigen Richtung."""
         self._wall_values = None
         self._front_fresh = None
         if abs(deg) >= 45:
             self.rear_free_cm = None            # nach einer Drehung steht hinten etwas anderes
             self.front_free_cm = None
+        if self.gyro is not None and self._ref() is not None:
+            if snap:
+                self.heading_ref += deg
+                target = self.heading_ref + self.heading_trim
+            else:
+                target = self.yaw + deg
+            if self._rotate_gyro(target):
+                return
+            # Gyro mitten in der Drehung ausgefallen: den Rest nach Encoder
+            deg = target - self._yaw_seen if self._yaw_seen is not None else deg
+            self.trace("gyro_rest_encoder", rest=deg)
+            if abs(deg) < 1.0:
+                return
+        self._rotate_encoder(deg)
+
+    def _rotate_gyro(self, target: float) -> bool:
+        """Auf den Winkel `target` (Gyro-Grad) drehen: mit normalem Tempo bis `turn_lead` Grad vor dem Ziel, dann stromlos und
+        ausrollen lassen (keine Bremse, kein Langsamwerden), danach höchstens GYRO_TURN_RETRIES Nachkorrekturen. Das Vorhalten
+        lernt aus dem Überschwingen. False, wenn das Gyro ausfiel (der Rest wird dann nach Encoder gedreht)."""
+        for attempt in range(config.GYRO_TURN_RETRIES + 1):
+            self._check()
+            if self.yaw is None:
+                return False
+            err = target - self.yaw
+            if abs(err) <= config.GYRO_TURN_TOL_DEG:
+                break
+            direction = 1 if err > 0 else -1
+            l0, r0 = self._positions()
+            stall = StallWatch(self.clock)
+            limit = abs(err) / 90 * config.MOTOR_DEG_PER_90 * 1.6 + 40   # Encoder als Sicherung, falls das Gyro nichts zählt
+            lead = self.turn_lead
+            while True:
+                self._check()
+                self.encoders = self._positions()
+                if self.yaw is None:
+                    self._float()
+                    return False
+                l, r = self.encoders
+                done = direction * ((l - l0) - (r - r0)) / 2
+                remaining = direction * (target - self.yaw)
+                if remaining <= lead or stall.stalled(self.encoders) or done > limit:
+                    break
+                speed = config.TURN_SPEED_DPS
+                self.trace("drehen_gyro", ziel=target, winkel=self.yaw, rest=remaining, tempo=speed, versuch=attempt, vorhalt=lead)
+                self._dps(direction * speed, -direction * speed)
+                self.motion = {**(self.motion or {}), "turn_deg": round(direction * done / config.MOTOR_DEG_PER_90 * 90)}
+                self.on_change()
+                self.clock.sleep(LOOP_S)
+            self._float()
+            end = self.clock.monotonic() + config.GYRO_TURN_SETTLE_S
+            while self.clock.monotonic() < end:     # ausrollen lassen
+                self.clock.sleep(LOOP_S)
+                self._check()
+            if self.yaw is None:
+                return False
+            over = direction * (self.yaw - target)  # positiv = über das Ziel hinaus
+            if attempt == 0 and abs(err) >= 45:
+                self.turn_lead = max(0.0, min(config.GYRO_TURN_LEAD_MAX_DEG, lead + 0.5 * over))
+            self.trace("gedreht_gyro", ziel=target, winkel=self.yaw, fehler=-over * direction, versuch=attempt,
+                       vorhalt=self.turn_lead)
+        return True
+
+    def _rotate_encoder(self, deg: float):
+        """Auf der Stelle über die Encoder drehen (ohne Gyro), positiv = rechts."""
         direction = 1 if deg > 0 else -1
         target = abs(deg) / 90 * config.MOTOR_DEG_PER_90
         l0, r0 = self._positions()
@@ -838,12 +993,12 @@ class RealRobot(RobotInterface):
                 break
             speed = config.TURN_SPEED_DPS
             self.trace("drehen", winkel=deg, ziel=target, gedreht=done, rest=remaining, tempo=speed)
-            self.motors.set_dps(direction * speed, -direction * speed)
+            self._dps(direction * speed, -direction * speed)
             self.motion = {**(self.motion or {}),
                            "turn_deg": round(direction * 90 * done / config.MOTOR_DEG_PER_90)}
             self.on_change()
             self.clock.sleep(LOOP_S)
-        self.motors.float()
+        self._float()
 
     def drive_cm(self, cm: float):
         """Gerade nach Encoder fahren (negativ = rückwärts), beide Ketten im Gleichlauf."""
@@ -866,7 +1021,7 @@ class RealRobot(RobotInterface):
             el, er = self._eff(l0, r0)
             corr = _clamp(config.STEER_ENC_K * (el - er), config.STEER_MAX_DPS)
             self.trace("strecke", ziel=cm, gefahren=done, rest=remaining, tempo=speed, korrektur=corr)
-            self.motors.set_dps(*self._straight(direction * speed - corr, direction * speed + corr))
+            self._dps(*self._straight(direction * speed - corr, direction * speed + corr))
             self.on_change()
             self.clock.sleep(LOOP_S)
-        self.motors.float()
+        self._float()

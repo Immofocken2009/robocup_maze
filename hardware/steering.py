@@ -57,10 +57,12 @@ class Steering:
         self.hist: dict[str, deque[tuple[float, bool]]] = {"left": deque(), "right": deque()}   # (gefahrene cm, im Kontakt)
         self.contact: str | None = None     # Seite, die bei der letzten Messung an der Wand schleifte
         self._jump = False                  # nächste Lenkung ohne Begrenzung (Kontakt)
+        self.heading: float | None = None   # Abweichung von der Sollrichtung nach Gyro (Grad), None = ohne Gyro
         self.unexpected = {"left": 0, "right": 0}   # Messungen, die zu keiner Rasterwand passten (Wandende, freistehende Wand)
 
-    def side(self, side: str, cm: float | None, travelled: float, enc: tuple[float, float]) -> float:
-        """Neue Messung einer Seite. travelled: gefahrene cm, enc: Encodergrad seit dem Start."""
+    def side(self, side: str, cm: float | None, travelled: float, enc: tuple[float, float], heading: float | None = None) -> float:
+        """Neue Messung einer Seite. travelled: gefahrene cm, enc: Encodergrad seit dem Start, heading: Abweichung von der
+        Sollrichtung nach Gyro (Grad, positiv = nach rechts gedreht), None = ohne Gyro."""
         other = "right" if side == "left" else "left"
         prev = self.last[side]
         self.last[side] = cm
@@ -98,7 +100,7 @@ class Steering:
         if self.trusted["left"] and self.trusted["right"] and self.width <= config.CORRIDOR_MAX_CM \
                 and not self._near("left") and not self._near("right"):     # schleifende Seite verfälscht B nicht
             self.corridor = self.width
-        return self._control(travelled, enc, new_sample=True)
+        return self._control(travelled, enc, new_sample=True, heading=heading)
 
     def _implausible(self, cm: float) -> bool:
         """Weicht der Wert mehr als STEER_PLAUSIBLE_CM von jedem Kachelraster-Abstand (Wand der eigenen Kachel oder ganze Kacheln weiter)
@@ -124,9 +126,9 @@ class Steering:
                 return side
         return None
 
-    def hold(self, travelled: float, enc: tuple[float, float]) -> float:
-        """Zwischen zwei Seitenmessungen (ohne Seitenwand wird über die Encoder weiter geregelt)."""
-        return self._control(travelled, enc, new_sample=False)
+    def hold(self, travelled: float, enc: tuple[float, float], heading: float | None = None) -> float:
+        """Zwischen zwei Seitenmessungen (ohne Seitenwand wird über Gyro bzw. Encoder weiter geregelt)."""
+        return self._control(travelled, enc, new_sample=False, heading=heading)
 
     def _distrust(self, side: str, cm: float):
         self.trusted[side] = False
@@ -149,7 +151,10 @@ class Steering:
             return "right", -_grid_offset(right, half)
         return "encoder", 0.0
 
-    def _control(self, travelled: float, enc: tuple[float, float], new_sample: bool) -> float:
+    def _control(self, travelled: float, enc: tuple[float, float], new_sample: bool, heading: float | None = None) -> float:
+        """heading: mit Gyro halten ohne Seitenwand die Sollrichtung (statt die Ketten gleich), im Gang ersetzt der Winkel zur
+        Sollrichtung die aus den Wänden geschätzte Schräge im D-Anteil (genauer und ohne Verzögerung)."""
+        self.heading = heading
         mode, offset = self._offset()
         self.offset = offset
         if mode != self.mode:                           # Wechsel: D-Anteil und Encoder neu beginnen
@@ -157,7 +162,10 @@ class Steering:
             self.enc_ref = enc[0] - enc[1]
             self.mode = mode
         if mode == "encoder":
-            raw = config.STEER_ENC_K * (enc[0] - enc[1] - self.enc_ref)
+            if heading is not None:
+                raw = config.GYRO_HOLD_K * heading      # Abweichung nach rechts: nach links lenken
+            else:
+                raw = config.STEER_ENC_K * (enc[0] - enc[1] - self.enc_ref)
             self.slope = 0.0
         elif not new_sample:
             return self.corr
@@ -174,6 +182,8 @@ class Steering:
             if mode != "both" or self.width > config.CORRIDOR_MAX_CM:
                 slope = 0.0                                 # kein echter Gang (zwei nahe Wände): nur P
                 self.samples.clear()                        # D-Fenster beginnt neu
+            elif heading is not None:
+                slope = math.sin(math.radians(_clamp(heading, config.GYRO_STEER_MAX_DEG)))   # Winkel nach Gyro statt Wandsteigung
             raw = config.STEER_KP * offset + config.STEER_KD * slope
             self.slope = slope
         self.raw = raw
@@ -199,7 +209,8 @@ class Steering:
                 "abweichung": self.offset, "schräg": self.slope,
                 "p": config.STEER_KP * self.offset if pd else None,
                 "d": config.STEER_KD * self.slope if pd else None,
-                "encoder_ref": self.enc_ref, "soll": self.raw, "korrektur": self.corr}
+                "encoder_ref": self.enc_ref, "soll": self.raw, "korrektur": self.corr,
+                **({} if self.heading is None else {"gyro": self.heading})}
 
 
 class HeadingEstimate:

@@ -199,6 +199,35 @@ TURN_SIDE_MIN_CM = 5.5          # seitlich näher: schräg zurück wie in der Sa
 HEADING_FIX_MIN_DEG = 1.0       # kleinerer Schrägstand: nicht drehen
 HEADING_FIX_MAX_DEG = 15.0      # höchstens so weit drehen
 
+# Gyro MPU-6050 (I2C-Bus 1, Adresse 0x68, parallel zum Farbsensor). Misst nur die Drehrate der Hochachse über den FIFO des Sensors.
+GYRO_ENABLED = True             # False = ohne Gyro fahren (Drehen und Schrägstand wie vorher nach Encodern und Seitenwänden)
+GYRO_I2C_BUS = 1
+GYRO_ADDRESS = 0x68
+GYRO_WHO_AM_I = (0x68, 0x70, 0x98)  # erlaubte Kennungen (Register 0x75); Nachbau-Chips melden evtl. etwas anderes
+GYRO_AXIS = "z"                 # Achse der Hochachse (x, y, z), EINMESSEN mit `python3 call.py --gyro` (Einbaulage)
+GYRO_SIGN = 1                   # +1 oder -1: Drehung nach RECHTS (im Uhrzeigersinn von oben) soll einen positiven Winkel geben
+GYRO_SCALE = 1.0                # Skalierungsfaktor (Soll-Winkel / Messwinkel), EINMESSEN mit `python3 call.py --gyro` (bis ca. ±3 % Abweichung)
+GYRO_RATE_HZ = 200              # Abtastrate im FIFO (1000 / (1 + Teiler), ganzzahliger Teiler)
+GYRO_DLPF = 3                   # digitaler Tiefpass des Sensors (0-6; 3 = 44 Hz)
+GYRO_RANGE_DPS = 500            # Messbereich: 250, 500, 1000 oder 2000 (500 = 65,5 pro °/s)
+GYRO_STILL_SAMPLES = 100        # so viele Messungen am Stück (0,5 s) ohne Bewegung = Nullpunkt nachführen
+GYRO_STILL_BAND_DPS = 2.0       # im Stand liegen die Messungen des Fensters höchstens so weit auseinander (größte - kleinste)
+GYRO_BIAS_MAX_DPS = 25.0        # ein Nullpunkt darüber (Datenblatt bis ±20 °/s) gilt als Fehler
+GYRO_BIAS_ALPHA = 0.3           # Nullpunkt wird mit diesem Anteil zum neuen Fenster-Mittel nachgeführt
+GYRO_SETTLE_SAMPLES = 40        # nach dem Abschalten der Motoren so viele Messungen (0,2 s) abwarten, bevor der Stand gilt
+GYRO_TURN_LEAD_DEG = 1.0        # Drehen: so früh vor dem Ziel stromlos schalten (Ausrollen), wird aus den letzten Drehungen gelernt
+GYRO_TURN_LEAD_MAX_DEG = 4.0
+GYRO_TURN_TOL_DEG = 1.0         # Drehung endet höchstens so weit neben dem Ziel, sonst eine Nachkorrektur
+GYRO_TURN_SETTLE_S = 0.12       # nach dem Abschalten so lange ausrollen lassen, dann den Winkel nehmen
+GYRO_TURN_RETRIES = 2           # Nachkorrekturen je Drehung höchstens
+GYRO_HOLD_K = 6.0               # Geradeaus ohne Seitenwand: Lenkkorrektur (dps) pro Grad Abweichung von der Sollrichtung
+GYRO_STEER_MAX_DEG = 10.0       # Geradeaus im Gang: der Winkel zur Sollrichtung ersetzt im D-Anteil (STEER_KD) die Wandsteigung, höchstens so viel
+GYRO_TRIM_GAIN = 0.3            # Sollrichtung wird mit diesem Anteil zur Schätzung aus den Seitenwänden nachgeführt (Start nicht ganz gerade)
+GYRO_TRIM_MAX_DEG = 8.0         # höchstens so weit weicht die Sollrichtung von der Startrichtung ab
+GYRO_FIX_MIN_DEG = 1.0          # Schrägstand am Kachelende nach Gyro: kleinerer Winkel wird nicht gedreht
+GYRO_FIX_MAX_DEG = 15.0         # höchstens so weit drehen
+GYRO_WARN_NO_DEVICE = "Gyro nicht gefunden: Drehen und Schrägstand nach Encodern und Seitenwänden (Kabel und Adresse 0x68 prüfen)"
+
 # --- Regeln (Regelwerk 2026) -------------------------------------------------
 BLUE_WAIT_S = 5.0           # auf blauer Kachel 5 s am Stück stehen (3.2.5)
 TIME_LIMIT_S = 8 * 60       # 8 Minuten pro Spiel inkl. Kalibrieren (5.3.1)
