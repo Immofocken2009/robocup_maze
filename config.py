@@ -332,3 +332,9 @@ IDLE_SENSOR_S = 0.3         # im Stand die Sensoren so oft lesen (für die Anzei
 HARDWARE_RETRY_S = 5.0      # Hardware antwortet nicht: so oft neu versuchen
 BATTERY_LOW_V = 9.0         # darunter Warnung auf der Webseite
 BATTERY_READ_S = 1.0        # Akkuspannung so oft lesen
+
+# --- Aufzeichnungen verschlüsselt ins Repo (tools/media_crypt.py, Entscheidung Projektinhaber 2026-12-01) ---
+MEDIA_DIR = PROJECT_DIR / "media"                       # verschlüsselte Teile (im Repo, öffentlich, aber nur mit dem Schlüssel lesbar)
+MEDIA_KEY_FILE = Path.home() / ".robocup_media.key"     # 256-Bit-Schlüssel, NUR lokal (nie ins Repo, Backup selbst sichern!)
+MEDIA_LIMIT_GB = 5.0                                    # so viel darf media/ höchstens groß werden (GitHub empfiehlt unter 1 GB, harte Grenze je Datei 100 MB)
+MEDIA_CHUNK_MB = 64                                     # Teile (GitHub: Datei höchstens 100 MB)
