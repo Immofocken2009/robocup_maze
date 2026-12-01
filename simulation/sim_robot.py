@@ -17,8 +17,29 @@ from navigation.robot_interface import MoveResult, MoveStatus, RobotInterface
 MAZES_DIR = Path(__file__).resolve().parent / "mazes"
 
 
+REAL_DIR = MAZES_DIR / "real"       # echte Wettkampffelder (rescue.rcj.cloud 2023-2026), Quelle und Hinweise siehe docs/historische_labyrinthe.md
+
+
 def list_mazes() -> list[str]:
     return sorted(p.stem for p in MAZES_DIR.glob("*.json"))
+
+
+def list_real_mazes() -> list[dict]:
+    """Echte Wettkampffelder: [{"id": "real/<Name>", "label": "..."}], neueste Jahre zuerst. Beschriftung aus den Angaben in der Datei
+    (Jahr, Ort, Name, Größe, Ebene). Eigene Testfelder der Läufe stehen im selben Ordner (Feld `year` fehlt dann)."""
+    found = []
+    for path in sorted(REAL_DIR.glob("*.json")):
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        year = data.get("year") or 0
+        place = str(data.get("event", "")).replace("RoboCup", "").replace(str(year), "").strip()
+        level = f", Ebene {data['level']}" if data.get("level") else ""
+        label = f"{year} {place} {path.stem.split('_', 1)[-1]} ({data.get('width')}x{data.get('height')}{level})" if year \
+            else f"{data.get('name', path.stem)} ({data.get('width')}x{data.get('height')})"
+        found.append((-year, path.stem, {"id": f"real/{path.stem}", "label": label.strip()}))
+    return [item for _, _, item in sorted(found, key=lambda t: (t[0], t[1]))]
 
 
 class SimWorld:

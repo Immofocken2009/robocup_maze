@@ -1,0 +1,468 @@
+{
+ "name": "2026_RM2026D1_1",
+ "source": "https://rescue.rcj.cloud/events/2026/Maze/Fields/RM2026D1_1.json",
+ "year": 2026,
+ "event": "RoboCup 2026 Incheon",
+ "license": "none stated on rescue.rcj.cloud page; scoring-system code is MIT; map data terms unspecified",
+ "width": 7,
+ "height": 8,
+ "start": [
+  0,
+  4
+ ],
+ "start_dir": "N",
+ "tiles": [
+  {
+   "x": 0,
+   "y": 7,
+   "walls": "NW",
+   "floor": "normal"
+  },
+  {
+   "x": 1,
+   "y": 7,
+   "walls": "N",
+   "floor": "normal"
+  },
+  {
+   "x": 2,
+   "y": 7,
+   "walls": "NS",
+   "floor": "normal"
+  },
+  {
+   "x": 3,
+   "y": 7,
+   "walls": "NE",
+   "floor": "silver"
+  },
+  {
+   "x": 4,
+   "y": 7,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 5,
+   "y": 7,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 6,
+   "y": 7,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 0,
+   "y": 6,
+   "walls": "EW",
+   "floor": "black"
+  },
+  {
+   "x": 1,
+   "y": 6,
+   "walls": "W",
+   "floor": "normal"
+  },
+  {
+   "x": 2,
+   "y": 6,
+   "walls": "NES",
+   "floor": "normal"
+  },
+  {
+   "x": 3,
+   "y": 6,
+   "walls": "EW",
+   "floor": "normal"
+  },
+  {
+   "x": 4,
+   "y": 6,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 5,
+   "y": 6,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 6,
+   "y": 6,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 0,
+   "y": 5,
+   "walls": "EW",
+   "floor": "normal"
+  },
+  {
+   "x": 1,
+   "y": 5,
+   "walls": "EW",
+   "floor": "blue"
+  },
+  {
+   "x": 2,
+   "y": 5,
+   "walls": "NEW",
+   "floor": "normal"
+  },
+  {
+   "x": 3,
+   "y": 5,
+   "walls": "EW",
+   "floor": "normal"
+  },
+  {
+   "x": 4,
+   "y": 5,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 5,
+   "y": 5,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 6,
+   "y": 5,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 0,
+   "y": 4,
+   "walls": "W",
+   "floor": "normal"
+  },
+  {
+   "x": 1,
+   "y": 4,
+   "walls": "S",
+   "floor": "normal"
+  },
+  {
+   "x": 2,
+   "y": 4,
+   "walls": "S",
+   "floor": "normal"
+  },
+  {
+   "x": 3,
+   "y": 4,
+   "walls": "E",
+   "floor": "normal"
+  },
+  {
+   "x": 4,
+   "y": 4,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 5,
+   "y": 4,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 6,
+   "y": 4,
+   "walls": "NESW",
+   "floor": "normal"
+  },
+  {
+   "x": 0,
+   "y": 3,
+   "walls": "EW",
+   "floor": "normal"
+  },
+  {
+   "x": 1,
+   "y": 3,
+   "walls": "NW",
+   "floor": "normal"
+  },
+  {
+   "x": 2,
+   "y": 3,
+   "walls": "NS",
+   "floor": "normal"
+  },
+  {
+   "x": 3,
+   "y": 3,
+   "walls": "E",
+   "floor": "red"
+  },
+  {
+   "x": 4,
+   "y": 3,
+   "walls": "NW",
+   "floor": "normal"
+  },
+  {
+   "x": 5,
+   "y": 3,
+   "walls": "NS",
+   "floor": "normal"
+  },
+  {
+   "x": 6,
+   "y": 3,
+   "walls": "NE",
+   "floor": "normal"
+  },
+  {
+   "x": 0,
+   "y": 2,
+   "walls": "EW",
+   "floor": "normal"
+  },
+  {
+   "x": 1,
+   "y": 2,
+   "walls": "W",
+   "floor": "normal"
+  },
+  {
+   "x": 2,
+   "y": 2,
+   "walls": "NS",
+   "floor": "normal"
+  },
+  {
+   "x": 3,
+   "y": 2,
+   "walls": "E",
+   "floor": "normal"
+  },
+  {
+   "x": 4,
+   "y": 2,
+   "walls": "W",
+   "floor": "normal"
+  },
+  {
+   "x": 5,
+   "y": 2,
+   "walls": "NE",
+   "floor": "blue"
+  },
+  {
+   "x": 6,
+   "y": 2,
+   "walls": "EW",
+   "floor": "silver"
+  },
+  {
+   "x": 0,
+   "y": 1,
+   "walls": "EW",
+   "floor": "silver"
+  },
+  {
+   "x": 1,
+   "y": 1,
+   "walls": "W",
+   "floor": "red"
+  },
+  {
+   "x": 2,
+   "y": 1,
+   "walls": "NS",
+   "floor": "normal"
+  },
+  {
+   "x": 3,
+   "y": 1,
+   "walls": "ES",
+   "floor": "black"
+  },
+  {
+   "x": 4,
+   "y": 1,
+   "walls": "W",
+   "floor": "normal"
+  },
+  {
+   "x": 5,
+   "y": 1,
+   "walls": "ES",
+   "floor": "normal"
+  },
+  {
+   "x": 6,
+   "y": 1,
+   "walls": "EW",
+   "floor": "black"
+  },
+  {
+   "x": 0,
+   "y": 0,
+   "walls": "SW",
+   "floor": "normal"
+  },
+  {
+   "x": 1,
+   "y": 0,
+   "walls": "S",
+   "floor": "normal"
+  },
+  {
+   "x": 2,
+   "y": 0,
+   "walls": "NS",
+   "floor": "normal"
+  },
+  {
+   "x": 3,
+   "y": 0,
+   "walls": "NS",
+   "floor": "normal"
+  },
+  {
+   "x": 4,
+   "y": 0,
+   "walls": "S",
+   "floor": "normal"
+  },
+  {
+   "x": 5,
+   "y": 0,
+   "walls": "NS",
+   "floor": "normal"
+  },
+  {
+   "x": 6,
+   "y": 0,
+   "walls": "ES",
+   "floor": "normal"
+  }
+ ],
+ "level": 0,
+ "levels_in_source": [
+  0
+ ],
+ "start_is_placeholder": false,
+ "start_dir_note": "start direction not in source; N is a placeholder",
+ "void_tiles": [
+  [
+   4,
+   7
+  ],
+  [
+   5,
+   7
+  ],
+  [
+   6,
+   7
+  ],
+  [
+   4,
+   6
+  ],
+  [
+   5,
+   6
+  ],
+  [
+   6,
+   6
+  ],
+  [
+   4,
+   5
+  ],
+  [
+   5,
+   5
+  ],
+  [
+   6,
+   5
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   5,
+   4
+  ],
+  [
+   6,
+   4
+  ]
+ ],
+ "level_links": [],
+ "features": [],
+ "victims": [
+  {
+   "x": 2,
+   "y": 6,
+   "side": "E",
+   "type": "PHI"
+  },
+  {
+   "x": 2,
+   "y": 5,
+   "side": "N",
+   "type": "PSI"
+  },
+  {
+   "x": 3,
+   "y": 4,
+   "side": "E",
+   "type": "OMEGA"
+  },
+  {
+   "x": 1,
+   "y": 3,
+   "side": "W",
+   "type": "Cognitive"
+  },
+  {
+   "x": 5,
+   "y": 3,
+   "side": "N",
+   "type": "OMEGA"
+  },
+  {
+   "x": 2,
+   "y": 2,
+   "side": "S",
+   "type": "PHI"
+  },
+  {
+   "x": 5,
+   "y": 1,
+   "side": "E",
+   "type": "Cognitive"
+  },
+  {
+   "x": 0,
+   "y": 0,
+   "side": "S",
+   "type": "OMEGA"
+  },
+  {
+   "x": 6,
+   "y": 0,
+   "side": "E",
+   "type": "Cognitive"
+  }
+ ],
+ "virtual_walls": 16,
+ "orientation_note": "source y grows downward in the editor; flipped here, top row = north"
+}

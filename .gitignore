@@ -1,3 +1,5 @@
 __pycache__/
 .lgd-nfy*
 logs/
+docs/recherche/rohdaten/raw/**/*.pdf
+docs/recherche/rohdaten/raw/**/*.wbt

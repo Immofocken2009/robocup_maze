@@ -175,6 +175,7 @@ robocup/
 │                          #   Kalibrierprogramme, call.py), test_run_log.py, test_recordings.py, test_network.py,
 │                          #   test_vision.py, test_gyro.py, test_sim_hardware.py, test_explorer.py, test_pathfinding.py, test_maze_map.py, test_maze_generator.py, test_fan.py
 ├── media/                 # verschlüsselte Aufzeichnungen (tools/media_crypt.py), im öffentlichen Repo, nur mit dem lokalen Schlüssel lesbar
+├── docs/                  # dauerhafte Dokumentation (Regelwerk 2027, Regelprüfung der Simulation, Verbote, perfekter Lauf mit Stand, historische Labyrinthe, Recherche), Einstieg docs/README.md
 ├── data/                  # Kalibrierwerte (colors.json, ultrasonic.json), Einstellungen der Webseite (settings.json)
 └── logs/                  # Aufzeichnungen der echten Läufe (ein Lauf = eine .jsonl.gz-Datei, nicht in Git)
 ```
@@ -900,7 +901,25 @@ Simulationslauf über den WebSocket. Außerdem: `main.py` beendet sich nicht meh
 - **Kalibrieren:** **40 s** der 8 Minuten gelten als verbraucht (Uhr startet bei 0:40).
 - **Punkte nach Regelwerk 2026** werden live angezeigt.
 
-### Regelwerk 2026: relevante Fakten
+### Regelwerk 2027 (gilt für den Projektinhaber, Vorgabe 2026-12-01) und Dokumentation in `docs/`
+
+**Maßgeblich ist die Final-Fassung vom 2026-11-25** (https://junior.robocup.org/wp-content/uploads/2026/11/RCJRescueMaze2027-final.pdf), nicht der zuerst genannte Draft vom 2026-09-08. Volltext: `docs/quellen/`.
+Wichtigste Folgen (Details und Stand in `docs/regelwerk_2027.md`, `docs/nicht_erlaubt_aktuell.md`, `docs/perfekter_lauf.md`, `docs/simulation_regelcheck.md`):
+- **Kachel 26–32 cm je Feld** (4.1.2, 0 % Toleranz), Wände ≥ 12,5 cm, lichte Höhe 25 cm. Der Roboter rechnet fest mit 30 cm; **Simulationsversuch (Feld mit anderem Maß, Roboter mit 30 cm): 32 cm 4/4, 30 cm 4/4, 28 cm 0/4, 26 cm 2/4 Läufe fertig**
+  (der Drehkreis 12,8 cm passt erst ab Kachel 27,6 cm). Offen: Kachelmaß aus Wandmessungen schätzen? (Entscheidung Projektinhaber)
+- **Identification Light** ist Pflicht und fehlt (kein Exit-Bonus, keine Opferpunkte); jede andere Benutzung ist Fehlidentifikation (−5). **Exit-Bonus: 5 s still auf der Startkachel mit Dauerlicht.**
+- **Der „ein Taster“-Paragraph des Drafts ist in der Final-Fassung gestrichen**; es zählt das einfache, vorgeführte LoP-Verfahren (6.1.2, 6.4). Spannungsschalter (1.3.2), Griff (5.2.5) und die Roboterhöhe sind zu prüfen.
+- **§1.4.6: generative KI muss offengelegt werden** (System nennen, kurz erklären, wie genutzt). Der Code entstand mit Claude (Commits `Co-Authored-By`): in TDP/Quellcode offenlegen; der Projektinhaber muss jede Funktion erklären können.
+- **Einstellungen der Webseite dürfen im Lauf nicht mehr wirken** (nach Beginn keine Änderung an Code/Codeauswahl, 6.1.4; nur der Roboterdienst liest `data/settings.json` vor jeder Fahrt): **noch nicht geändert**, Vorschlag: bei K1 einfrieren.
+- **Echte Felder und schwere Labyrinthe** (2026-12-01, siehe `docs/historische_labyrinthe.md`): 32 offizielle Wettkampffelder 2023–2026 (rescue.rcj.cloud, 38 umgewandelte Einzelebenen-Dateien in `docs/recherche/rohdaten/converted/`, 32 spielbare in
+  `simulation/mazes/real/`, Webseite: Auswahl „Echte Wettkampffelder“, `SimWorld.load("real/<Name>")`, `list_real_mazes()`); Rampen/Treppen/Bodenwellen/Opfer sind in der Umwandlung nicht darstellbar (Feld `features`). Generator `generate(..., difficulty=0|1|2)`
+  (`DIFFICULTY` in `simulation/maze_generator.py`, Formularfeld „Schwierigkeit“): längere Gänge, mehr Sackgassen, größere Räume mit freistehenden Wänden, schwarz/blau in Gängen, Silber weit vom Start, extrem: spiegelsymmetrisch und zwei Gefahrenzonen,
+  alles regelkonform (Tests `DifficultyTest`, `RealFieldsTest`). **Die schwereren Stufen haben weniger Floating Tiles als „normal“ und die Erkundungszeit steigt nicht klar** (ehrliche Grenze, siehe Dokument).
+  Fahrphysik (Gyro an, 2 Seeds je echtes Feld): 2023 18/18, 2024 14/14, 2025 15/16, 2026 15/16 fertig; erzeugte Labyrinthe 8×7 (12 Seeds): normal 10/12, schwer 11/12, extrem 10/12. Gescheitert: Positionsverlust auf großen offenen Flächen
+  (`real/2025_RM2025D1_3` und `real/2026_RM2026D1_4_z0`, Seed 0), nicht der Gyro. Skripte: `logs/gyro_vergleich.py` (Ziele `real:<Jahr>`, `gen:<Stufe>`), `logs/kachelmass_test.py`. Die Felddaten haben keine ausdrückliche Lizenz (öffentlich ausgelieferte Wettkampffelder).
+- Recherche mit dem Skill `deep-research` (2026-12-01): Bericht `docs/recherche/reports/Historische Rescue Maze Felder.md`; Felder 2016–2022 und nationale Wettbewerbe nicht gefunden; Regeln 2016–2026: 30 cm Kachel und Wände ≥ 15 cm, 2027 Final 26–32 cm und ≥ 12,5 cm.
+
+### Regelwerk 2026: relevante Fakten (Stand vor 2027, die Zahlen der Punkte gelten 2027 unverändert)
 
 Quelle: [RCJ Rescue Maze Rules 2026](https://junior.robocup.org/wp-content/uploads/2026/02/RCJRescueMaze2026-final.pdf)
 (Stand 2026-03-29), Wettkampffelder: [rescue.rcj.cloud 2026](https://rescue.rcj.cloud/events/2026/RoboCup2026/maze/practice)

@@ -3,7 +3,7 @@ import unittest
 import config
 from navigation.maze_map import Dir, TileType, step
 from simulation.maze_generator import generate
-from simulation.sim_robot import SimWorld
+from simulation.sim_robot import SimWorld, list_real_mazes
 
 
 def world_for(seed: int, width=8, height=7, **kwargs) -> SimWorld:
@@ -61,6 +61,88 @@ class GeneratorTest(unittest.TestCase):
         data, warnings = generate(2, 2, black=5, zones=1, seed=1)
         self.assertTrue(warnings)
         SimWorld.from_dict(data)   # trotzdem gültig
+
+
+class DifficultyTest(unittest.TestCase):
+    """Schwerere Labyrinthe müssen weiter regelkonform sein (lösbar, Gefahrenzone ummauert, Start nicht darin)."""
+
+    def test_levels_are_legal(self):
+        for difficulty in (1, 2):
+            for w, h in config.FIELD_SIZES_2026:
+                for seed in range(6):
+                    data, warnings = generate(w, h, seed=seed, difficulty=difficulty)
+                    world = SimWorld.from_dict(data)
+                    not_black = {p for p, k in world.tiles.items() if k is not TileType.BLACK}
+                    with self.subTest(difficulty=difficulty, size=(w, h), seed=seed):
+                        self.assertEqual(world.reachable_tiles(), not_black)
+                        self.assertIsNot(world.tiles[world.start], TileType.BLACK)
+                        self.assertEqual(data["params"]["difficulty"], difficulty)
+                        reds = [p for p, k in world.tiles.items() if k is TileType.RED]
+                        outside = world.reachable_tiles(frozenset({TileType.BLACK, TileType.RED}))
+                        zone = world.reachable_tiles() - outside
+                        self.assertGreaterEqual(len(reds), 1)
+                        self.assertNotIn(world.start, zone)
+                        for red in reds:
+                            doors = [(p, d) for p in outside for d in Dir
+                                     if not world.wall(p, d) and step(p, d) == red]
+                            self.assertEqual(len(doors), 1)        # nur über die rote Kachel
+
+    def test_deterministic_and_different_from_normal(self):
+        self.assertEqual(generate(8, 7, seed=4, difficulty=2)[0], generate(8, 7, seed=4, difficulty=2)[0])
+        self.assertNotEqual(generate(8, 7, seed=4, difficulty=2)[0]["tiles"], generate(8, 7, seed=4)[0]["tiles"])
+
+    def test_harder_has_more_dead_ends(self):
+        def dead_ends(difficulty):
+            total = 0
+            for seed in range(25):
+                world = world_for(seed, 8, 7, difficulty=difficulty)
+                reach = world.reachable_tiles()
+                total += sum(1 for p in reach if sum(1 for d in Dir if not world.wall(p, d) and step(p, d) in reach) == 1)
+            return total / 25
+        self.assertGreater(dead_ends(2), dead_ends(0))
+
+    def test_black_tiles_stay_within_official_range(self):
+        for seed in range(15):
+            for difficulty in (1, 2):
+                data, _ = generate(8, 7, black=2, seed=seed, difficulty=difficulty)
+                self.assertLessEqual([t["floor"] for t in data["tiles"]].count("black"), 3)
+
+    def test_extreme_is_roughly_mirror_symmetric(self):
+        def similarity(data):
+            world = SimWorld.from_dict(data)
+            w, h = data["width"], data["height"]
+            same = total = 0
+            for x in range(w // 2):
+                for y in range(h):
+                    for d in (Dir.N, Dir.S):
+                        mirror = (w - 1 - x, y)
+                        if (x, y) in world.tiles and mirror in world.tiles:
+                            total += 1
+                            same += world.wall((x, y), d) == world.wall(mirror, d)
+            return same / total
+        extreme = sum(similarity(generate(8, 7, seed=s, difficulty=2)[0]) for s in range(15)) / 15
+        normal = sum(similarity(generate(8, 7, seed=s)[0]) for s in range(15)) / 15
+        self.assertGreater(extreme, normal + 0.05)
+
+
+class RealFieldsTest(unittest.TestCase):
+    """Die echten Wettkampffelder 2023-2026 (simulation/mazes/real/) sind gültig und vollständig erkundbar."""
+
+    def test_real_fields_load_and_have_special_tiles(self):
+        fields = list_real_mazes()
+        self.assertGreaterEqual(len(fields), 30)
+        for item in fields:
+            world = SimWorld.load(item["id"])
+            with self.subTest(field=item["id"]):
+                self.assertGreaterEqual(len(world.reachable_tiles()), 20)
+                self.assertIn(TileType.SILVER, set(world.tiles.values()))
+                self.assertIsNot(world.tiles[world.start], TileType.BLACK)
+
+    def test_real_field_labels_unique(self):
+        labels = [m["label"] for m in list_real_mazes()]
+        ids = [m["id"] for m in list_real_mazes()]
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertTrue(all(labels))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Alles, was für einen perfekten Lauf (Regelwerk 2027) nötig ist, mit Stand der Umsetzung
 
-Stand **2026-12-01** (nach den echten Läufen 15:02, 15:06, 15:10 mit Gyro). Dieses Dokument wird bei jeder größeren Änderung nachgeführt. Regeln: [regelwerk_2027.md](regelwerk_2027.md),
+Stand **2026-12-01** (nach den echten Läufen 15:02, 15:06, 15:10 mit Gyro, Regelwerk **2027 Final vom 2026-11-25**). Dieses Dokument wird bei jeder größeren Änderung nachgeführt. Regeln: [regelwerk_2027.md](regelwerk_2027.md),
 Verbote: [nicht_erlaubt_aktuell.md](nicht_erlaubt_aktuell.md), Simulation: [simulation_regelcheck.md](simulation_regelcheck.md).
 
 **Stand-Zeichen:**
@@ -33,6 +33,7 @@ Praktisch: **heute holt der Roboter nur Checkpoints und blaue Kacheln und vermei
 | Rückzug in Stufen bei Schleifen/Rutschen/Festfahren | `[REAL]` | 2 Mal im Lauf 15:10, beide gelöst |
 | Positionsprüfung per Wandmuster, Kartenreparatur, „Freigabe statt Abbruch“ | `[SIM]` | im echten Lauf nicht ausgelöst |
 | Kettendrift ausgleichen (`MOTOR_TRIM_RIGHT`) | `[FEHLT]` | Wert 1,0, **nicht eingemessen** (`python3 -m tools.test_motors drift`) |
+| **Kachelgröße 26–32 cm je Feld** (Final 4.1.2): Roboter rechnet fest mit 30 cm; in der Simulation 28 cm 0/4, 26 cm 2/4, 32 cm 4/4 Läufe fertig | `[FEHLT]` Kachelmaß aus Wandmessungen schätzen, Drehen bei knappen Gängen (siehe [simulation_regelcheck.md](simulation_regelcheck.md) Abschnitt 4) |
 | Fahrstrecke/Drehzahlen bei normalem Tempo einmessen (`MOTOR_DEG_PER_CM` ca. 20,8 statt 18,29?) | `[TEIL]` | Gyro fängt den Drehfehler auf, Strecke nicht |
 | Schnellere Fahrt/Drehung (Tempo erhöhen) | `[FEHLT]` | Vorschlag offen, Entscheidung Projektinhaber |
 
@@ -64,7 +65,7 @@ Praktisch: **heute holt der Roboter nur Checkpoints und blaue Kacheln und vermei
 | Fähigkeit | Stand | Anmerkung |
 |---|---|---|
 | LoP-Ablauf: anhalten, auf Fortsetzung warten, Karte behalten, Richtung wie am Checkpoint | `[SIM]` | über K3 |
-| **Regelkonforme Bedienung: ein Taster für Start und LoP, höchstens ein Spannungsschalter** | **`[FEHLT]`** | siehe [nicht_erlaubt_aktuell.md](nicht_erlaubt_aktuell.md) A1; Hochheben per Beschleunigungssensor erkennen |
+| LoP-Verfahren einfach, immer gleich und dem Field Judge vorgeführt (Final 6.1.2, 6.4); Spannungsschalter (1.3.2) | `[TEIL]` Ablauf mit K3 vorhanden, **nicht aufgeschrieben/vorgeführt**; Spannungsschalter unbekannt |
 | Einstellungen im Lauf einfrieren | `[FEHLT]` | A2 |
 | Karte am Checkpoint nichtflüchtig sichern (falls LoP einen Neustart enthält) | `[FEHLT]` | C4 |
 | Wiederanlauf an unbekannter Stelle/Richtung (Roboter darf in beliebiger Richtung eingesetzt werden) | `[TEIL]` | Annahme: gleiche Richtung wie bei der letzten Ankunft; der Kapitän wählt die Richtung, also machbar |
@@ -122,7 +123,8 @@ Praktisch: **heute holt der Roboter nur Checkpoints und blaue Kacheln und vermei
 |---|---|
 | Aufzeichnung jedes Laufs, 1:1 Nachrechnen, Auswertung | `[REAL]` (Läufe verschlüsselt im Repo) |
 | Simulation mit Fahrphysik, Latenz, Gyro (an echte Läufe angepasst) | `[REAL]` kalibriert an 15:06/15:10 |
-| Simulation mit schweren und echten Labyrinthen | in Arbeit, siehe [historische_labyrinthe.md](historische_labyrinthe.md) |
+| Simulation mit schweren Labyrinthen und 32 echten Wettkampffeldern 2023–2026 | `[SIM]` fertig, siehe [historische_labyrinthe.md](historische_labyrinthe.md) |
+| **Offenlegung der KI-Werkzeuge** (Final 1.4.6) in TDP/Quellcode | `[FEHLT]` Pflicht, siehe [nicht_erlaubt_aktuell.md](nicht_erlaubt_aktuell.md) A4 |
 | Quellcode abgeben, TDP, Poster, Video, BOM | `[FEHLT]` |
 | Forum lesen (Regelkorrekturen, Kachelmaß 28/30) | `[FEHLT]` |
 
@@ -130,7 +132,8 @@ Praktisch: **heute holt der Roboter nur Checkpoints und blaue Kacheln und vermei
 
 1. **Farbsensor kalibrieren** (Minuten, schaltet Checkpoints/blau/schwarz im echten Lauf frei).
 2. **Kettendrift einmessen** (Minuten).
-3. **Regelkonformität**: ein Taster/LoP-Ablauf, Einstellungen im Lauf einfrieren, Griff, Höhe messen, Identification Light einbauen (jeweils klein, aber Pflicht oder Voraussetzung für Punkte).
+3. **Regelkonformität**: Einstellungen im Lauf einfrieren, Griff und Spannungsschalter prüfen, Höhe messen, Identification Light einbauen, LoP-Verfahren aufschreiben, **KI-Offenlegung** (jeweils klein, aber Pflicht oder Voraussetzung für Punkte).
+3b. **Kachelgröße**: Entscheidung, ob der Roboter 26–32 cm je Feld können soll (siehe oben).
 4. **Exit-Bonus** mit Light (nach 3).
 5. **Opfer**: Smiley-/Target-Erkennung mit Kamera, Kartenverwaltung, 15-cm-Stopp, Light-Blinken (großer Block).
 6. **Rettungspakete**: Mechanik, dann Ablauf.

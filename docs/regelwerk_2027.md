@@ -1,9 +1,65 @@
-# Regelwerk RoboCupJunior Rescue Maze 2027 (Draft) – Analyse
+# Regelwerk RoboCupJunior Rescue Maze 2027 – Analyse
 
-Quelle: [RCJRescueMaze2027-draft.pdf](https://junior.robocup.org/wp-content/uploads/2026/09/RCJRescueMaze2027-draft.pdf), „Last updated: 2026-09-08“, 32 Seiten.
-Voller Text (aus dem PDF extrahiert, CC BY-NC-SA 4.0): [quellen/RCJRescueMaze2027-draft.txt](quellen/RCJRescueMaze2027-draft.txt).
-Das Regelwerk gilt für den Projektinhaber (Vorgabe 2026-12-01). Auf der Titelseite steht: Korrekturen und Klarstellungen können vorab im
-Forum stehen (https://junior.forum.robocup.org), das Forum ist mitzulesen. Alle Maße haben ±10 % Toleranz (3.8.6).
+> **Maßgeblich ist die Final-Fassung vom 2026-11-25** ([RCJRescueMaze2027-final.pdf](https://junior.robocup.org/wp-content/uploads/2026/11/RCJRescueMaze2027-final.pdf), 29 Seiten,
+> Text: [quellen/RCJRescueMaze2027-final.txt](quellen/RCJRescueMaze2027-final.txt)). Der zuerst genannte **Draft vom 2026-09-08** (32 Seiten,
+> [quellen/RCJRescueMaze2027-draft.txt](quellen/RCJRescueMaze2027-draft.txt)) ist überholt. Die Final-Fassung wurde am 2026-12-01 von einem Recherche-Agenten gefunden
+> (Verweis auf https://junior.robocup.org/rcj-rescue-maze/, Meldung vom 2026-11-13) und danach von mir **selbst im PDF nachgelesen** (Kachel 26–32 cm, Absatz 4.1.2).
+> Die Final-Fassung ist ein Neuschrieb mit geänderten Begriffen („Hazard Zone“ statt „Dangerous Zone“, „Field Judge“, „Designated Team Member“) und neuen Abschnittsnummern.
+> **Die Abschnitt 1 bis 7 unten beschreiben den Draft (Nummern des Drafts); wo die Final-Fassung abweicht, steht es in Abschnitt 0.** Abschnitt 0 gilt vor allem anderen.
+
+## 0. Final-Fassung 2027 (2026-11-25): maßgebliche Regeln und Abweichungen vom Draft
+
+Liste der **einzigen echten Regeländerungen gegenüber 2026** laut Final-Fassung (Seite 2): Buchstaben → Smileys · **Kachel 26–32 cm ohne Messtoleranz** · **Wände 12,5 cm** ·
+Rampen in der Hazard Zone bis 30° · Rettungspakete ohne Mengenbegrenzung, mindestens 1,5 cm je Seite und 3,375 cm³ · Exit-Bonus verlangt 5 s **Dauerlicht** statt Blinken ·
+Exit-Bonus auf der falschen Kachel und jede andere Benutzung der Identification Light zählt als Fehlidentifikation · „Dangerous Zone“ → „Hazard Zone“.
+
+**Abweichungen Final gegenüber Draft (nach Abschnittsnummern der Final-Fassung):**
+
+| Thema | Draft (Abschnitt 1–7 unten) | **Final (maßgeblich)** | Folge |
+|---|---|---|---|
+| **Kachelmaß** (4.1.2) | „28 cm × 28 cm“ | **Quadrate mit Seiten zwischen 26 und 32 cm (einschließlich), 0 % Toleranz.** Alle übrigen Maße ±10 % (4.1.1). Der Boden besteht aus ganzen Kacheln, Höhenversatz und Spalten bis 3 mm (4.1.5). Kein Satz mehr über die Gangbreite 28 cm | Die Kachelgröße ist je Feld **nicht festgelegt**: der Roboter darf nicht von 30 cm ausgehen (siehe Abschnitt 0.2). Alte Felder mit 30 cm bleiben erlaubt |
+| Wandhöhe (4.1.3) | ≥ 12,5 cm | ≥ 12,5 cm, gemessen vom Feldboden, Länge der Kachel | gleich |
+| Lichte Höhe (4.1.4) | 25 cm unter Brücken, Roboter ≤ 25 cm (4.2.9) | **„Der Mindestabstand zwischen Boden und jeder Decke beträgt 25 cm“**; eine ausdrückliche Roboterhöhe steht in der Final-Fassung nicht (der Roboter muss unter 25 cm durchpassen) | Höhe messen bleibt nötig, aber als Durchfahrtsmaß |
+| Zufallsplatzierung der Farbkacheln per Würfel, Kacheln erst nach Fahrtbeginn gelegt (5.3.7, 5.3.11) | ja | **steht nicht mehr** in dieser Form; 4.1.6: Wände, Feldelemente **und Kacheln** dürfen vor dem Lauf geändert werden, solange Punkte und Schwierigkeit gleich bleiben | Weiter nichts vorab wissen (5.1.2) |
+| **Taster/Schalter** (4.2.8) | **ein** physischer binärer Taster für Start und LoP, höchstens ein Spannungsschalter | **entfällt**. Dafür 6.4: Das **LoP-Verfahren** wird dem Field Judge **vor jedem Spiel erklärt und gezeigt** (6.1.2), muss **gleichbleibend, einfach und für den Judge leicht nachzuvollziehen** sein (6.4.3), und **nur das gezeigte Verfahren** darf ohne Änderung benutzt werden, **auch keine Einstellungen ändern** (6.4.4). Neustart am letzten Checkpoint **in beliebiger Richtung** (6.4.1) | Mehrere Taster sind nicht mehr verboten, **das Verfahren muss aber einfach, wiederholbar und vorgeführt sein** |
+| Griff (4.2.7) | ja | ja (5.2.5) | gleich |
+| Identification Light (4.2.11) | dediziert für Opfer und Exit | 5.2.7: **muss vorhanden und für den Field Judge gut sichtbar sein**; 6.5.1: **jede Benutzung, die kein Opfer und keinen Exit-Bonus punktet, ist eine Fehlidentifikation (−5)** | Light nie für Status/Debug benutzen |
+| Fehlidentifikation (5.6.14) | Opfer außerhalb 15 cm gemeldet, oder Exit auf falscher Kachel | 6.5: **Licht benutzt, aber weder Opfer noch Exit-Bonus gewertet**; dasselbe Opfer mehrfach zu melden ist keine Fehlidentifikation (6.5.2) | |
+| Erkennungsbereich (3.6, 5.6.1) | „innerhalb 15 cm“ | **Halbkreis mit Radius 15 cm vor dem Opfer** (4.4.6.5); gewertet wird, wenn der Roboter **im Bereich bleibt, still steht und 5 s lang 500 ms an / 500 ms aus blinkt** (4.4.6.7) | |
+| Rettungspaket gewertet (3.7) | innerhalb 15 cm abgeworfen | 5.3.3: **nachdem der Roboter den Bereich ganz verlassen hat, das Paket still liegt, ganz im Bereich liegt und das Opfer identifiziert ist** | |
+| **Generative KI** | nicht geregelt | **1.4.6: Teams müssen jedes generative KI-Werkzeug, das sie für Inhalte in Code oder Dokumentation genutzt haben, offenlegen, jedes System nennen und kurz erklären, wie sie es benutzt haben** (Korrektur, Grammatik, Übersetzung ins Englische muss nicht genannt werden) | **Pflicht für dieses Projekt**: der Roboter-Code entstand mit Claude. Siehe [nicht_erlaubt_aktuell.md](nicht_erlaubt_aktuell.md) |
+| Kommunikation (1.3.1) | nur 2,4 GHz, ≤ 100 mW EIRP zwischen Robotern | gleich; „Wireless-Ausrüstung muss die Gesetze des Gastlandes einhalten“ | |
+| Not-Aus (1.3.2) | „Not-Aus-Funktion“ | „jeder Roboter muss eine **leicht erreichbare Möglichkeit haben, die Spannung sofort abzuschalten**“ | Spannungsschalter nötig |
+| Besuchte Kachel (Glossar) | mehr als die Hälfte des Roboters in der Kachel | gleich; **„Successfully visits“**: die Kachel zählt nur, wenn der Roboter danach weiterfahren kann (umgekippt auf die nächste Kachel zählt nicht) | |
+| Wertung Rampe/Treppe (4.4.4.6, 4.4.5.7) | ganz in der oberen horizontalen Kachel | gewertet, wenn der Roboter nach der Rampe/Treppe eine **horizontale Kachel erfolgreich besucht, von der er nicht gestartet ist**; Rampen/Treppen enden immer mit einer horizontalen Kachel | |
+| Bodenwelle gewertet (4.4.1.5) | je Kachel mit Bodenwelle | gewertet, wenn der Roboter nach der Bodenwelle **erfolgreich eine Kachel ohne Bodenwelle besucht** | |
+| Blau (4.3.1) | 5 s stehen | 5 aufeinanderfolgende Sekunden still, **bevor** er eine andere Kachel betritt, sonst LoP; gewertet, wenn danach eine andere Kachel erfolgreich besucht wird | |
+| Schwarz (4.3.2) | Besuch = LoP; virtuelle Wand für linear/floating | gleich | |
+| Silber (4.3.3) | Checkpoint | **zuletzt besuchte Silberkachel = aktueller Checkpoint**; gewertet bei erfolgreichem Besuch | |
+| Hindernisse (4.4.2) | ≥ 15 cm, ≥ 20 cm von Wänden | gleich | |
+| Treppen (4.4.5) | Oberseite ≥ 15 cm | Oberseite **≥ 15 cm, aber kürzer als eine Kachel**; Neigung ≤ 25° (Hazard 30°); Stufenhöhe ≤ 2 cm; enden mit horizontaler Kachel | |
+| Spielstart (6.1) | Start zur angesetzten Zeit | der Field Judge zählt herunter und startet die Zeit; Kalibrierung darf übersprungen werden; **nach Beginn des Wertungslaufs keine Änderung an Code/Codeauswahl** (6.1.4) | wie bisher |
+| Start (6.3.2) | – | **Der Roboter darf in beliebiger Richtung auf der Startkachel starten** | Der Roboter darf nicht von „Norden“ ausgehen müssen (tut er nicht: Karte relativ) |
+| Spielende (6.6) | 8 min, Kapitän, Exit | zusätzlich **der Field Judge kann das Spielende erklären** | |
+| Lack of Progress (6.4.5) | Kapitän, schwarz, blau, Feld beschädigt, Berührung | Designated Team Member erklärt, Berührung ohne Erlaubnis, **Field Judge erklärt**; schwarz/blau stehen in 4.3 | |
+
+### 0.1 Was die Final-Fassung für die früheren Aussagen in diesem Ordner ändert
+
+- **Ein einziger Taster ist nicht mehr vorgeschrieben.** Die frühere Einstufung „verstößt“ in [nicht_erlaubt_aktuell.md](nicht_erlaubt_aktuell.md) (A1) ist damit **hinfällig**, es bleibt die Pflicht, ein **einfaches, vorgeführtes, immer gleiches LoP-Verfahren** zu haben.
+- **Kachelmaß:** offen war „28 oder 30“. Die Final-Fassung löst es anders: **26 bis 32 cm, je Feld**. Der Roboter darf `TILE_SIZE_CM = 30` nicht als Konstante annehmen, siehe 0.2.
+- **KI-Offenlegung (1.4.6)** ist neu und gilt für dieses Projekt.
+
+### 0.2 Folge der Kachelspanne 26–32 cm für den Roboter
+
+Im Code steckt das Raster 30 cm im Halteraster (Abstand vorne = Kachelmitte + n · Kachelgröße), im Wandabstandsraster der Lenkung (Wand 5,25 + n · 30), in der Positionszählung und in den Zeitschätzungen. Bei 26 cm Kachel liegt die
+nächste Wand 4 cm früher, bei 32 cm 2 cm später. Das Ergebnis eines Simulationsversuchs mit abweichendem Raster steht in [simulation_regelcheck.md](simulation_regelcheck.md) Abschnitt 4.
+
+---
+
+# Teil 1 bis 7: Analyse des Drafts vom 2026-09-08
+
+Quelle: [RCJRescueMaze2027-draft.pdf](https://junior.robocup.org/wp-content/uploads/2026/09/RCJRescueMaze2027-draft.pdf), „Last updated: 2026-09-08“, 32 Seiten
+(Text: [quellen/RCJRescueMaze2027-draft.txt](quellen/RCJRescueMaze2027-draft.txt)). **Überholt, wo Abschnitt 0 abweicht.**
 
 Abschnittsnummern in Klammern wie im PDF. **Stand dieses Dokuments: 2026-12-01.**
 

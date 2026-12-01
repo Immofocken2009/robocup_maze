@@ -1,6 +1,6 @@
 # Prüfung: Hält die Simulation das Regelwerk 2027 beim Aufbau der Felder ein?
 
-Geprüft am 2026-12-01 gegen [regelwerk_2027.md](regelwerk_2027.md) an `simulation/maze_generator.py`, `simulation/sim_robot.py` (`SimWorld`, `score_2026`),
+Geprüft am 2026-12-01 gegen [regelwerk_2027.md](regelwerk_2027.md) (**Final-Fassung 2026-11-25 maßgeblich**, Abschnittsnummern der ersten beiden Tabellen sind die des Drafts) an `simulation/maze_generator.py`, `simulation/sim_robot.py` (`SimWorld`, `score_2026`),
 `simulation/sim_hardware.py` und den gespeicherten Labyrinthen in `simulation/mazes/`. Abschnittsnummern wie im PDF.
 
 Status: **OK** = entspricht der Regel · **TEIL** = vereinfacht oder nur zum Teil · **FEHLT** = Regelinhalt kommt in der Simulation nicht vor · **N/A** = für die Simulation ohne Bedeutung.
@@ -11,13 +11,13 @@ Status: **OK** = entspricht der Regel · **TEIL** = vereinfacht oder nur zum Tei
 |---|---|---|
 | Kacheln mit Wänden auf den Kanten, Randwand (3.1.1) | Gitter, Wände auf Kanten, Rand ist immer Wand | OK |
 | Wand ≥ 12,5 cm hoch, Länge einer Kachel (3.1.3) | Wände sind unendlich hoch, ein Segment je Kante; Höhe nur für Sensoren irrelevant | OK (Höhe N/A) |
-| Gang zwischen zwei Wänden 28 cm (3.3.3) | Raster 30 cm, Wanddicke 2 cm (`WALL_THICKNESS_CM`), Gang 28 cm | OK, aber **Kachelmaß 28 vs. 30 ungeklärt** (siehe [regelwerk_2027.md](regelwerk_2027.md) Abschnitt 3) |
+| Kachelmaß (Final 4.1.2: **Quadrate zwischen 26 und 32 cm, 0 % Toleranz**; Draft: 28 cm) | **fest 30 cm**, Wanddicke 2 cm (`WALL_THICKNESS_CM`), Gang 28 cm. Die Kachelgröße ist nicht einstellbar | TEIL: 30 cm liegt in der Spanne, andere Maße fehlen, siehe Abschnitt 4 |
 | Foyers: Gänge münden in größere Räume (3.3.4) | `_carve_foyers`: alle Innenwände eines Rechtecks entfernt (erster Raum 3×3, weitere 2×2/3×2/2×3), je 28 Kacheln ein Raum | OK |
 | Freistehende Wände / Floating Tiles (3.3.1) | `_add_island`: nur in einem 3×3-Foyer 1–2 Wände an der Mittelkachel; außerdem entstehen durch `_add_loops` (12 % der Wände entfernt) lose Wandstücke | TEIL |
 | Linear/Floating-Einstufung der Kacheln (3.3.1) | `SimWorld.linear_tiles()`: Links-/Rechtsfolgen vom Start aus, alles andere Erreichbare ist „floating“; Anzahl steht in `floating` der Weltnachricht (Webseite). Keine Punkte daran gekoppelt (es gibt keine Opfer) | OK (Rechnung), Opferpunkte FEHLEN |
 | Schwarze Kacheln zählen als virtuelle Wände für die Einstufung (3.3.2) | ja, `linear_tiles()` behandelt schwarze Kacheln wie Wände | OK |
 | Genau eine Startkachel, beliebig im Feld (3.3.5) | `start` zufällig aus allen Kacheln außerhalb der Gefahrenzone, Startrichtung zufällig (Zusatz) | OK |
-| Wände vor dem Lauf ändern/ergänzen/entfernen (3.3.6) | Labyrinth ist während des Laufs und zwischen Läufen fest | FEHLT |
+| Wände, Feldelemente **und Kacheln** vor dem Lauf ändern (Final 4.1.6, Draft 3.3.6) | Labyrinth ist während des Laufs und zwischen Läufen fest | FEHLT |
 | Feldgröße | frei einstellbar, Vorschläge 8×7, 8×8, 9×8, 7×8, 4×12; das Regelwerk 2027 nennt keine Größe (offizielle Felder 2026: 4×12 bis 9×8, ca. 44 Kacheln) | OK |
 | Mehrere Ebenen, Rampen (≤ 25°), Treppen (≤ 2 cm, Platte < 25°), Brücken (lichte Höhe ≥ 25 cm) (3.1.5, 3.2.7, 3.4.6–9) | **nicht vorhanden** (eine Ebene, Karte ohne dritte Koordinate) | FEHLT |
 | Bodenwellen ≤ 1 cm, Hindernisse ≥ 15 cm mit Platzierungsregel, bewegliche Hindernisse (3.4.1–5) | nicht vorhanden | FEHLT |
@@ -29,7 +29,7 @@ Status: **OK** = entspricht der Regel · **TEIL** = vereinfacht oder nur zum Tei
 | Inhalt der Gefahrenzone: Geröll ≤ 1 cm, Bodenwellen ≤ 2 cm, Treppen < 30° (3.5.4–7) | nicht vorhanden | FEHLT |
 | Opfer (Smileys, Cognitive Targets, ca. 7 cm hoch, nicht an Wänden zu Sonderkacheln) (3.6) | nicht vorhanden | FEHLT |
 | Rettungspakete (3.7) | nicht vorhanden | FEHLT |
-| Alle Maße ±10 % (3.8.6), Licht, Magnetfelder, Blitze (3.8.2–4) | alle Maße exakt, Sensorrauschen nur beim Ultraschall und Gyro | FEHLT |
+| Alle Maße ±10 % (Final 4.1.1), Licht, Magnetfelder, Blitze (4.1.7) | alle Maße exakt, Sensorrauschen nur beim Ultraschall und Gyro | FEHLT |
 
 ## 2. Lauf und Regeln in der Fahrphysik
 
@@ -61,5 +61,23 @@ Vorschlag zur Reihenfolge (jeweils mit Test im Generator, Entscheidung beim Proj
 5. **Rampen, Treppen, Bodenwellen, Brücken, Ebenen**: braucht die dritte Koordinate in Karte, Explorer und Fahrphysik (Neigung über den Beschleunigungssensor des Gyro-Boards).
 6. **Exit-Bonus mit Light**: Simulation der Identification Light und der 5-s-Standzeit auf der Startkachel.
 
-**Stand:** Nichts davon ist umgesetzt. In Arbeit (Auftrag 2026-12-01): schwere Labyrinthe und historische Labyrinthe als Auswahl in der Simulation; der Stand steht
-in [historische_labyrinthe.md](historische_labyrinthe.md), sobald es das gibt.
+**Stand:** Die Punkte 1 bis 6 sind nicht umgesetzt. **Umgesetzt am 2026-12-01** (Auftrag des Projektinhabers): schwere und extreme Labyrinthe im Generator und **32 echte Wettkampffelder 2023–2026** als Auswahl
+in der Simulation, siehe [historische_labyrinthe.md](historische_labyrinthe.md). Dort stehen auch die Ergebnisse der Fahrphysik auf diesen Feldern.
+
+## 4. Test mit abweichendem Kachelmaß (Final 4.1.2: 26–32 cm)
+
+Skript `logs/kachelmass_test.py <Labyrinth> <Kachel> <Seed von> <bis>`: die Simulation baut das Feld mit der Kachelgröße T, der Roboter rechnet weiter mit 30 cm (Labyrinth „einfach“, mit Gyro,
+Rauschen, Schlupf, Drift, vier Seeds):
+
+| Kachelgröße | fertig | Widersprüche je Lauf | Sim-Zeit |
+|---|---|---|---|
+| 30 cm | 4 von 4 | 0,0 | 100 s |
+| 32 cm | 4 von 4 | 0,0 | 102 s |
+| 28 cm (Wert des Drafts) | **0 von 4** | 1,2 | 85 s |
+| 26 cm | **2 von 4** | 13,8 | 147 s |
+
+Ursachen: (1) **Der Drehkreis der Ecken (12,8 cm Radius, `CLAUDE.md`) passt erst ab einem Gang von 25,6 cm, also ab Kachel 27,6 cm** (Wand 2 cm): bei 28 cm bleiben 0,2 cm Luft, bei 26 cm streift jede Drehung,
+der Roboter blockiert und der Ultraschall meldet „kein Echo“ (`SensorsBlind`); (2) Halteraster, Wandabstandsraster der Lenkung und Positionszählung sind fest 30 cm: bei größerer Kachel (32 cm) geht es gut,
+weil die Wandmessung nachregelt. **Folge:** Auf Feldern mit Kacheln unter ca. 29 cm kann der Roboter nach dem jetzigen Aufbau nicht sicher fahren. In allen Regelwerken 2016–2026 sind die Kacheln 30 cm; die Felddateien von rescue.rcj.cloud
+enthalten **kein** Kachelmaß. Ob ein Veranstalter 2027 26–28 cm einsetzt, ist offen (im Forum klären). Mögliche Abhilfe (Entscheidung Projektinhaber): Kachelgröße aus Wandmessungen schätzen und `TILE_SIZE_CM` zur Laufzeit
+anpassen, Drehen mit Rückwärts-Zentrieren bei knappen Gängen, schmalere Ketten/Ecken.

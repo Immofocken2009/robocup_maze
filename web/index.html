@@ -225,6 +225,13 @@
           <label>Blau <input type="number" name="blue" min="0" max="20" required></label>
           <label>Silber <input type="number" name="silver" min="0" max="20" required></label>
           <label>Gefahrenzonen <input type="number" name="zones" min="0" max="3" required></label>
+          <label class="wide">Schwierigkeit
+            <select name="difficulty">
+              <option value="0">normal</option>
+              <option value="1">schwer (lange Gänge, große Räume, schwarz/blau in Gängen)</option>
+              <option value="2">extrem (zusätzlich spiegelsymmetrisch, zwei Gefahrenzonen)</option>
+            </select>
+          </label>
           <label class="wide">Seed <input type="text" name="seed" inputmode="numeric" placeholder="leer = zufällig"></label>
           <div class="actions wide">
             <button type="submit" class="primary">Erzeugen</button>
@@ -234,6 +241,9 @@
         <ul id="notes" class="notes"></ul>
         <label class="stack">Gespeicherte Labyrinthe
           <select id="maze-select"><option value="">– auswählen –</option></select>
+        </label>
+        <label class="stack">Echte Wettkampffelder (2023–2026)
+          <select id="real-select"><option value="">– auswählen –</option></select>
         </label>
       </section>
 

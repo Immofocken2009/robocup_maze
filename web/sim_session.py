@@ -14,7 +14,8 @@ from navigation.explorer import Explorer
 from navigation.maze_map import Dir
 from simulation.maze_generator import generate
 from simulation.sim_hardware import SimDrivingRobot, SimHardware
-from simulation.sim_robot import MAZES_DIR, SimController, SimStopped, SimWorld, list_mazes, score_2026
+from simulation.sim_robot import (MAZES_DIR, SimController, SimStopped, SimWorld, list_mazes, list_real_mazes,
+                                  score_2026)
 
 PUBLISH_S = 0.05    # Fahrphysik: höchstens so oft (Echtzeit) den Zustand an die Browser schicken
 
@@ -41,8 +42,8 @@ class SimSession:
 
     def handle(self, msg: dict):
         cmd = msg.get("cmd")
-        if cmd == "load" and msg.get("maze") in list_mazes():
-            name = msg["maze"]
+        if cmd == "load" and (msg.get("maze") in list_mazes() or msg.get("maze") in [m["id"] for m in list_real_mazes()]):
+            name = msg["maze"]      # nur Namen aus den beiden Listen (kein freier Pfad)
             self.load(json.loads((MAZES_DIR / f"{name}.json").read_text()), name, saved=True)
         elif cmd == "generate":
             self.generate(msg)
@@ -81,8 +82,9 @@ class SimSession:
             number("width", 2, size), number("height", 2, size),
             black=number("black", 0, 20), blue=number("blue", 0, 20),
             silver=number("silver", 0, 20), zones=number("zones", 0, 3),
-            seed=int(seed) if seed not in (None, "") else None)
-        name = f"zufall_{data['width']}x{data['height']}_{data['seed']}"
+            seed=int(seed) if seed not in (None, "") else None, difficulty=number("difficulty", 0, 2))
+        level = {0: "", 1: "schwer_", 2: "extrem_"}[data["params"]["difficulty"]]
+        name = f"zufall_{level}{data['width']}x{data['height']}_{data['seed']}"
         self.load(data, name, saved=False, notes=warnings)
 
     def save(self):
@@ -189,7 +191,7 @@ class SimSession:
 
     def control_msg(self) -> dict:
         c = self.controller
-        return {"type": "control", "mazes": list_mazes(), "current": self.name,
+        return {"type": "control", "mazes": list_mazes(), "real_mazes": list_real_mazes(), "current": self.name,
                 "running": c.running and not self.finished, "started": self.thread is not None,
                 "finished": self.finished, "speed": self.speed, "red_mode": self.red_mode,
                 "noise": self.noise, "slip": self.slip}

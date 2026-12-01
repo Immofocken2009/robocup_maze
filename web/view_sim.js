@@ -22,10 +22,13 @@ const sim = {
     $("maze-select").addEventListener("change", (e) => {
       if (e.target.value) send({ cmd: "load", maze: e.target.value });
     });
+    $("real-select").addEventListener("change", (e) => {
+      if (e.target.value) send({ cmd: "load", maze: e.target.value });
+    });
     $("gen-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const data = Object.fromEntries(new FormData(e.target));
-      for (const k of ["width", "height", "black", "blue", "silver", "zones"]) data[k] = Number(data[k]);
+      for (const k of ["width", "height", "black", "blue", "silver", "zones", "difficulty"]) data[k] = Number(data[k]);
       data.seed = data.seed.trim() === "" ? null : Number(data.seed);
       send({ cmd: "generate", ...data });
     });
@@ -158,6 +161,13 @@ const sim = {
       sel.dataset.names = names;
     }
     sel.value = control.mazes.includes(control.current) ? control.current : "";
+    const real = $("real-select");
+    const realIds = (control.real_mazes || []).map((m) => m.id);
+    if (real.dataset.names !== realIds.join()) {
+      real.replaceChildren(new Option("– auswählen –", ""), ...(control.real_mazes || []).map((m) => new Option(m.label, m.id)));
+      real.dataset.names = realIds.join();
+    }
+    real.value = realIds.includes(control.current) ? control.current : "";
 
     $("btn-start").disabled = control.running || control.finished;
     $("btn-start").textContent = control.started && !control.finished ? "Weiter" : "Start";

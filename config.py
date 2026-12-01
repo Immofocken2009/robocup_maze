@@ -279,7 +279,7 @@ WALL_VOTE_HARD = 3              # Stimmenzähler einer Kante: Messung Wand +1, o
 
 # --- Zufallslabyrinth --------------------------------------------------------
 FIELD_SIZES_2026 = [(8, 7), (8, 8), (9, 8), (7, 8), (4, 12)]   # offizielle Felder 2026
-GENERATOR_DEFAULTS = {"width": 8, "height": 7, "black": 2, "blue": 2, "silver": 3, "zones": 1}
+GENERATOR_DEFAULTS = {"width": 8, "height": 7, "black": 2, "blue": 2, "silver": 3, "zones": 1, "difficulty": 0}
 GENERATOR_MAX_SIZE = 16
 
 # --- Webseite ----------------------------------------------------------------
