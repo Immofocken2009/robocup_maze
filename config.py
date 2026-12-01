@@ -272,13 +272,6 @@ KNOWN_SPEED_AFTER_S = 0.0   # (frei) frühestens ab dieser Spielzeit
 STEP_TURN = True                # False = immer in einem Zug drehen
 STEP_TURN_GANG_CM = 27.0        # nur wenn der befahrbare Gang (Raster - Wanddicke) kleiner ist als das (Kachel 26-32 cm, Forum: Gang)
 STEP_TURN_NUDGE_CM = 1.5        # so weit vor oder zurück zwischen den beiden Hälften (bei 45° gibt das ca. 1 cm seitlich)
-# Kurvenfahrt (Bogen durch die Kreuzung statt vorwärts + drehen + vorwärts), nur über besuchte Kacheln mit bekannten Wänden und nur mit Gyro.
-CURVE_TURNS = False         # AUS: der Bogen mit Radius = Raster passt nicht (Ecke der Innenseite streift den Wandpfosten, siehe docs/drehstrategien.md); True = Bogen über besuchte Kacheln
-CURVE_K_DPS_PER_DEG = 6.0   # Gyro-Regelung des Bogens: Differenz-Drehzahl je Grad Abweichung vom Soll-Winkelverlauf
-CURVE_MAX_CORR_DPS = 80.0   # größte Korrektur auf die Bogen-Drehzahlen
-CURVE_SPEED_FACTOR = 1.0    # Tempo der Bahnmitte relativ zu DRIVE_SPEED_DPS
-CURVE_ABORT_RATIO = 1.5     # Bogenlänge nach Encoder über dem 1,5-fachen = abbrechen (Ketten rutschen, Gyro zählt nichts)
-CURVE_TIME_S = 3.6          # geschätzte Dauer (Bogen mit Radius = Raster), Sim: gemessen siehe CLAUDE.md
 TIME_MARGIN_S = 20.0        # Sicherheitspuffer für den Heimweg
 
 # Punkte (5.6)
