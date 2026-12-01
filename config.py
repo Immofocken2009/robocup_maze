@@ -337,4 +337,4 @@ BATTERY_READ_S = 1.0        # Akkuspannung so oft lesen
 MEDIA_DIR = PROJECT_DIR / "media"                       # verschlüsselte Teile (im Repo, öffentlich, aber nur mit dem Schlüssel lesbar)
 MEDIA_KEY_FILE = Path.home() / ".robocup_media.key"     # 256-Bit-Schlüssel, NUR lokal (nie ins Repo, Backup selbst sichern!)
 MEDIA_LIMIT_GB = 5.0                                    # so viel darf media/ höchstens groß werden (GitHub empfiehlt unter 1 GB, harte Grenze je Datei 100 MB)
-MEDIA_CHUNK_MB = 64                                     # Teile (GitHub: Datei höchstens 100 MB)
+MEDIA_CHUNK_MB = 45                                     # Teile (GitHub warnt ab 50 MB, harte Grenze 100 MB je Datei)
