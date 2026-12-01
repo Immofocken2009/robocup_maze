@@ -325,7 +325,7 @@ class RealRobot(RobotInterface):
         base = 0.0                              # schon gefahrene cm vor l0/r0 (nach dem Zurücksetzen bei Wandkontakt neu gesetzt)
         steering = Steering(self.corridor_cm)
         heading = HeadingEstimate()
-        herr = self._heading_err()              # Abweichung von der Sollrichtung nach Gyro (None ohne Gyro)
+        herr = self._steer_heading()            # Abweichung von der Sollrichtung nach Gyro für die Lenkung (None: ohne Gyro oder abgeschaltet)
         for side in ("left", "right"):          # erste Seitenmessung, zählt nach der zweiten
             cm = values[side] if values is not None else self.us.measure(side)
             steering.side(side, cm, base, (0.0, 0.0), herr)
@@ -345,7 +345,7 @@ class RealRobot(RobotInterface):
 
         while True:
             self._check()
-            herr = self._heading_err()
+            herr = self._steer_heading()
             travelled = base + self._travelled(l0, r0)
             l, r = self.encoders
             heading.track(travelled, self._eff(l0, r0))
@@ -455,7 +455,7 @@ class RealRobot(RobotInterface):
                         stop_at = last_grid
                         front_hist.append((base, front))
                     self.trace("neu_gemessen", vorne=front, halt_bei=stop_at)
-                herr = self._heading_err()
+                herr = self._steer_heading()
                 for side in ("left", "right"):
                     cm = self.us.measure(side)
                     steering.side(side, cm, base, (0.0, 0.0), herr)
@@ -825,6 +825,10 @@ class RealRobot(RobotInterface):
         ref = self._ref()
         return None if ref is None else self.yaw - ref
 
+    def _steer_heading(self) -> float | None:
+        """Winkel zur Sollrichtung für `Steering`, nur wenn die Lenkung nach Gyro eingeschaltet ist (GYRO_STEER)."""
+        return self._heading_err() if config.GYRO_STEER else None
+
     def _gyro_skew(self, wall_skew: float | None) -> float | None:
         """Am Fahrtende: Winkel, um den er sich geradedrehen soll (Grad, 0 = nicht drehen), nach Gyro; None ohne Gyro.
         Eine Schätzung aus den Seitenwänden (zwei Wände, Schrägstand zur Gangrichtung) führt die Sollrichtung nach (Trimm,
@@ -834,7 +838,7 @@ class RealRobot(RobotInterface):
             return None
         if wall_skew is not None:
             wanted = _clamp(self.yaw - wall_skew - self.heading_ref, config.GYRO_TRIM_MAX_DEG)
-            gain = config.GYRO_TRIM_GAIN if self._trim_set else 1.0     # die erste Schätzung des Laufs gilt ganz (Start nicht gerade)
+            gain = config.GYRO_TRIM_GAIN if self._trim_set else config.GYRO_TRIM_FIRST_GAIN     # die erste Schätzung des Laufs zählt stärker
             self._trim_set = True
             self.heading_trim += gain * (wanted - self.heading_trim)
         err = self._heading_err()

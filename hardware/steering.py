@@ -179,11 +179,14 @@ class Steering:
                 # Ausgleichsgerade über alle Proben im Fenster: die Differenz der Endpunkte gab bei 0,4 cm Messrauschen über
                 # 2-4 cm Fahrt ein Lenkrauschen bis ca. 35 dps
                 slope = fit_slope(self.samples)            # positiv = driftet nach rechts
-            if mode != "both" or self.width > config.CORRIDOR_MAX_CM:
+            if heading is not None:
+                # Mit Gyro dämpft der gemessene Winkel zur Sollrichtung in jedem Wandmodus (auch an einer einzelnen Wand: nur mit P
+                # schwang er in der Simulation bis 14° hin und her); schleift die Kante, lenkt er nur weg von der Wand
+                slope = 0.0 if self.contact else math.sin(math.radians(_clamp(heading, config.GYRO_STEER_MAX_DEG)))
+                self.samples.clear()
+            elif mode != "both" or self.width > config.CORRIDOR_MAX_CM:
                 slope = 0.0                                 # kein echter Gang (zwei nahe Wände): nur P
                 self.samples.clear()                        # D-Fenster beginnt neu
-            elif heading is not None:
-                slope = math.sin(math.radians(_clamp(heading, config.GYRO_STEER_MAX_DEG)))   # Winkel nach Gyro statt Wandsteigung
             raw = config.STEER_KP * offset + config.STEER_KD * slope
             self.slope = slope
         self.raw = raw

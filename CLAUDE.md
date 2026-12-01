@@ -377,7 +377,7 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
   Encoder); das wird vor der Ausgleichsgeraden abgezogen. **Wird durch das Gyro ersetzt, sobald es umgesetzt ist** (dann nur noch Rückfall ohne Gyro).
 - **Gyro MPU-6050 – eingebaut 2026-12-01** (Art und Weise entschieden 2026-11-03, umgesetzt 2026-12-01 mit den Entscheidungen des Projektinhabers: Simulation
   bildet das Gyro nach, Webseite zeigt es an, Ausfall = keine Antwort am I2C oder FIFO-Überlauf (**nicht** „passt nicht zu den Encodern“), Drehen voll bis kurz
-  vor dem Ziel dann stromlos). **Nicht auf dem echten Roboter geprüft, Einbaulage/Achse/Vorzeichen/Skalierung noch nicht eingemessen** (`python3 call.py --gyro`).
+  vor dem Ziel dann stromlos). **Eingemessen 2026-12-01** (`python3 call.py --gyro`): Achse Z, `GYRO_SIGN` = −1, `GYRO_SCALE` = 0,997 (von Hand 360,4° und 361,9° je Umdrehung). **Noch nicht im Lauf auf dem echten Roboter geprüft.**
   Das Board lag am 2026-12-01 schräg (Z-Achse ca. 46° von der Senkrechten), vor dem Einmessen waagerecht und fest verschrauben.
   **Umsetzung (Stand 2026-12-01):**
   - `hardware/gyro.py`: `GyroIntegrator` (Rate -> Winkel, ohne Hardware; Nullpunkt laufend nachgeführt: Motoren aus, nach `GYRO_SETTLE_SAMPLES`, ein Fenster
@@ -402,6 +402,13 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
     „Messrauschen“); `SimHardware.gyro_enabled` (Standard `config.GYRO_ENABLED`) schaltet es ab (Vergleichsläufe, Tests des Rückfalls). **Webseite:** Roboter-Ansicht zeigt Richtung
     zur Sollrichtung, Drehrate, Nullpunkt, Warnung; Aufzeichnung hat das Diagramm „Gyro“. **Aufzeichnung:** `gyro.poll` ist Hardware-Eingang, Kopf hat `gyro`; ältere
     Aufzeichnungen ohne Gyro rechnen sich weiter nach. `main.py` legt das Gyro an (fehlt es: Warnung, Lauf ohne Gyro, K1 startet trotzdem).
+  - **Simulationsvergleich 2026-12-01** (Fahrphysik mit Drift, Rauschen, Schlupf, Kettenfaktor, 12 Seeds, Skript `logs/gyro_vergleich.py <Labyrinth> <gyro 0|1> <von> <bis>`,
+    Varianten per `CFG='{"GYRO_STEER": false}'`): **ohne Gyro** einfach 12/12 (99 s), sonderboeden 12/12 (219 s), offener_raum 12/12 (105 s), gross 8/12 (ca. 380 s, 16-22 Widersprüche);
+    **mit Gyro** alle vier 12/12 ohne Kartenwidersprüche (einfach 102 s, sonderboeden 224 s, offener_raum 104 s, gross 373 s). Erste Fassung war deutlich schlechter (sonderboeden 2/12,
+    Widersprüche 96): **Ursache** war der Nullpunkt: die Stillstandsfenster (0,7 s) waren länger als die Pausen am Kachelende (ca. 0,6 s), der Nullpunkt wurde im Lauf nie nachgeführt,
+    der Winkel wanderte um bis zu 9° weg (Simulation: Start-Nullpunktfehler 0,2 °/s). Jetzt `GYRO_STILL_SAMPLES` 40 (0,2 s) und `GYRO_SETTLE_SAMPLES` 20 (0,1 s).
+  - **Lenkung nach Gyro** (`GYRO_STEER`, Standard True): mit Gyro dämpft `sin(Winkel zur Sollrichtung)` den D-Anteil in **jedem** Wandmodus (nicht nur im Gang; schleift die Kante, bleibt D aus),
+    ohne Seitenwand hält `GYRO_HOLD_K` die Richtung. `GYRO_STEER = False` lässt nur Drehen und Kachelende nach Gyro, die Lenkung läuft wie vorher.
   - **Erste Wandschätzung des Laufs setzt den Trimm ganz** (`_trim_set`), danach `GYRO_TRIM_GAIN`: der Start steht nie exakt gerade, sonst bliebe der Fehler stehen.
   - **Einbaulage 2026-12-01:** Hochachse = Z, Board 6,5° schräg (bleibt so, Projektinhaber); das kostet 0,6 % Skalierung (cos 6,5°), die der Faktor `GYRO_SCALE` ausgleicht,
     wenn er im fertig montierten Zustand eingemessen wird. Z-Nullpunkt ca. 1,2 °/s (X ca. 12 °/s, unbenutzt).

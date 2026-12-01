@@ -205,24 +205,27 @@ GYRO_I2C_BUS = 1
 GYRO_ADDRESS = 0x68
 GYRO_WHO_AM_I = (0x68, 0x70, 0x98)  # erlaubte Kennungen (Register 0x75); Nachbau-Chips melden evtl. etwas anderes
 GYRO_AXIS = "z"                 # Achse der Hochachse (x, y, z), EINMESSEN mit `python3 call.py --gyro` (Einbaulage)
-GYRO_SIGN = 1                   # +1 oder -1: Drehung nach RECHTS (im Uhrzeigersinn von oben) soll einen positiven Winkel geben
-GYRO_SCALE = 1.0                # Skalierungsfaktor (Soll-Winkel / Messwinkel), EINMESSEN mit `python3 call.py --gyro` (bis ca. ±3 % Abweichung)
+GYRO_SIGN = -1                  # eingemessen 2026-12-01 (Drehung nach rechts gab -360,4° auf Z). +1 oder -1: Drehung nach RECHTS (im Uhrzeigersinn von oben) soll einen positiven Winkel geben
+GYRO_SCALE = 0.997              # eingemessen 2026-12-01 (1 Umdrehung von Hand: 360,4° und 361,9°, Mittel). Skalierungsfaktor (Soll-Winkel / Messwinkel), EINMESSEN mit `python3 call.py --gyro` (bis ca. ±3 % Abweichung)
 GYRO_RATE_HZ = 200              # Abtastrate im FIFO (1000 / (1 + Teiler), ganzzahliger Teiler)
 GYRO_DLPF = 3                   # digitaler Tiefpass des Sensors (0-6; 3 = 44 Hz)
 GYRO_RANGE_DPS = 500            # Messbereich: 250, 500, 1000 oder 2000 (500 = 65,5 pro °/s)
-GYRO_STILL_SAMPLES = 100        # so viele Messungen am Stück (0,5 s) ohne Bewegung = Nullpunkt nachführen
+GYRO_STILL_SAMPLES = 40         # so viele Messungen am Stück (0,2 s) ohne Bewegung = Nullpunkt nachführen
 GYRO_STILL_BAND_DPS = 2.0       # im Stand liegen die Messungen des Fensters höchstens so weit auseinander (größte - kleinste)
 GYRO_BIAS_MAX_DPS = 25.0        # ein Nullpunkt darüber (Datenblatt bis ±20 °/s) gilt als Fehler
 GYRO_BIAS_ALPHA = 0.3           # Nullpunkt wird mit diesem Anteil zum neuen Fenster-Mittel nachgeführt
-GYRO_SETTLE_SAMPLES = 40        # nach dem Abschalten der Motoren so viele Messungen (0,2 s) abwarten, bevor der Stand gilt
+GYRO_SETTLE_SAMPLES = 20        # nach dem Abschalten der Motoren so viele Messungen (0,2 s) abwarten, bevor der Stand gilt
 GYRO_TURN_LEAD_DEG = 1.0        # Drehen: so früh vor dem Ziel stromlos schalten (Ausrollen), wird aus den letzten Drehungen gelernt
 GYRO_TURN_LEAD_MAX_DEG = 4.0
 GYRO_TURN_TOL_DEG = 1.0         # Drehung endet höchstens so weit neben dem Ziel, sonst eine Nachkorrektur
 GYRO_TURN_SETTLE_S = 0.12       # nach dem Abschalten so lange ausrollen lassen, dann den Winkel nehmen
 GYRO_TURN_RETRIES = 2           # Nachkorrekturen je Drehung höchstens
+GYRO_STEER = True               # Lenkung nutzt den Gyro-Winkel (Richtung halten ohne Wand, Dämpfung in jedem Wandmodus). Simulation 2026-12-01: etwas schneller als ohne
+                                # (Vergleich 12 Seeds, 4 Labyrinthe, alle 12/12 fertig); False = nur Drehen und Kachelende nach Gyro, Lenkung wie vorher.
 GYRO_HOLD_K = 6.0               # Geradeaus ohne Seitenwand: Lenkkorrektur (dps) pro Grad Abweichung von der Sollrichtung
 GYRO_STEER_MAX_DEG = 10.0       # Geradeaus im Gang: der Winkel zur Sollrichtung ersetzt im D-Anteil (STEER_KD) die Wandsteigung, höchstens so viel
 GYRO_TRIM_GAIN = 0.3            # Sollrichtung wird mit diesem Anteil zur Schätzung aus den Seitenwänden nachgeführt (Start nicht ganz gerade)
+GYRO_TRIM_FIRST_GAIN = 1.0      # erste Schätzung des Laufs: Anteil, mit dem der Trimm sie übernimmt (der Start stand nicht ganz gerade)
 GYRO_TRIM_MAX_DEG = 8.0         # höchstens so weit weicht die Sollrichtung von der Startrichtung ab
 GYRO_FIX_MIN_DEG = 1.0          # Schrägstand am Kachelende nach Gyro: kleinerer Winkel wird nicht gedreht
 GYRO_FIX_MAX_DEG = 15.0         # höchstens so weit drehen
