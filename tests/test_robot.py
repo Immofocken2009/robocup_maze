@@ -273,6 +273,57 @@ class LightAndSpeedTest(unittest.TestCase):
         self.assertLess(times[1.3], times[1.0])
 
 
+class StepTurnTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(config.apply_tile_size, config.DEFAULT_TILE_SIZE_CM)
+        config.apply_tile_size(28.0)        # Gang 26 cm: klein
+        self.robot = make_robot(Body(wall_cm=None))
+
+    def test_nudge_rules(self):
+        near, far = 8.0, 40.0
+        r = self.robot
+        # Linksdrehung: Gegenseite = rechts. Wand rechts, vorne frei: vor (von der Seitenwand weg)
+        self.assertEqual(r._step_nudge({"front": far, "left": far, "right": near}, -1), config.STEP_TURN_NUDGE_CM)
+        # Wand vorne, rechts frei: zurück, nur wenn hinten Platz bekannt ist
+        values = {"front": near, "left": far, "right": far}
+        self.assertEqual(r._step_nudge(values, -1), 0.0)
+        r.rear_free_cm = 10.0
+        self.assertEqual(r._step_nudge(values, -1), -config.STEP_TURN_NUDGE_CM)
+        # Ecke (vorne und Gegenseite) oder nichts: kein Versatz
+        self.assertEqual(r._step_nudge({"front": near, "left": far, "right": near}, -1), 0.0)
+        self.assertEqual(r._step_nudge({"front": far, "left": far, "right": far}, -1), 0.0)
+
+    def test_big_gang_turns_in_one_go(self):
+        config.apply_tile_size(30.0)
+        self.assertEqual(self.robot._step_nudge({"front": 40.0, "left": 40.0, "right": 8.0}, -1), 0.0)
+
+    def test_step_turn_reaches_90_degrees(self):
+        """In der Fahrphysik (Raster 28): Linksdrehung mit Wand rechts, vorne frei: Stufendrehung, danach 90° und kaum versetzt."""
+        from simulation.sim_hardware import SimDrivingRobot, SimHardware
+        from simulation.sim_robot import SimWorld
+        import simulation.sim_hardware as sh
+        self.addCleanup(setattr, sh, "TILE", sh.TILE)
+        sh.TILE = 28.0
+        world = SimWorld.from_dict({"width": 2, "height": 2, "start": [1, 0], "tiles": [
+            {"x": 1, "y": 0, "walls": "ES", "floor": "normal"}, {"x": 0, "y": 0, "walls": "WS", "floor": "normal"},
+            {"x": 1, "y": 1, "walls": "EN", "floor": "normal"}, {"x": 0, "y": 1, "walls": "WN", "floor": "normal"}]})
+        hw = SimHardware(world)
+        robot = SimDrivingRobot(hw)
+        robot.start_clock()
+        events = []
+        orig = robot.trace
+        robot.trace = lambda name, **kw: (events.append(name), orig(name, **kw))[1]
+        for _ in range(60):
+            robot._check()
+            hw.clock.sleep(0.01)
+        x0, y0 = hw.body.x, hw.body.y
+        robot.read_walls()
+        robot.turn_left()
+        self.assertIn("stufendrehung", events)
+        self.assertAlmostEqual(hw.body.heading, -90.0, delta=3.0)
+        self.assertLess(abs(hw.body.x - x0) + abs(hw.body.y - y0), 4.0)
+
+
 class TrimTest(unittest.TestCase):
     """Kettenfaktor MOTOR_TRIM_RIGHT: nur beim Geradeausfahren, nicht beim Drehen."""
 

@@ -786,7 +786,7 @@ class RealRobot(RobotInterface):
         """Bogen von der Mitte einer Kachel durch die nächste in die Mitte der Kachel daneben (Radius = Raster, 90° nach `direction`
         rechts +1 / links -1), Blickrichtung danach um 90° gedreht. Ersetzt "vorwärts, drehen, vorwärts" über bekannte Kacheln und
         braucht das Gyro: None = nicht möglich (kein Gyro, aus), der Explorer fährt dann wie sonst. Die äußere Kette läuft um
-        (R + Spur/2) / (R − Spur/2) schneller, das Gyro regelt den Winkelverlauf nach der Bogenlänge. Bleibt er stehen oder fällt das
+        (R + Spur/2) / (R − Spur/2) schneller (wirksame Spur 24 cm aus MOTOR_DEG_PER_90, nicht die 15 cm der Kettenmitten), das Gyro regelt den Winkelverlauf nach der Bogenlänge. Bleibt er stehen oder fällt das
         Gyro aus, dreht er in die alte Richtung zurück und fährt die Strecke gerade zurück (BLOCKED, er steht wieder nahe der Startmitte)."""
         if not config.CURVE_TURNS or self.gyro is None or self._ref() is None:
             return None
@@ -795,7 +795,8 @@ class RealRobot(RobotInterface):
         self._front_fresh = None
         self.rear_free_cm = None
         self.front_free_cm = None
-        radius, half = config.TILE_SIZE_CM, config.TRACK_WIDTH_CM / 2
+        radius = config.TILE_SIZE_CM
+        half = 2 * config.MOTOR_DEG_PER_90 / config.MOTOR_DEG_PER_CM / math.pi     # halbe wirksame Spur (Kettenrutschen eingerechnet, ca. 12 statt 7,5 cm)
         arc = math.pi / 2 * radius
         speed = config.DRIVE_SPEED_DPS * config.CURVE_SPEED_FACTOR
         start_ref, start_yaw = self.heading_ref, self.yaw
@@ -1051,7 +1052,32 @@ class RealRobot(RobotInterface):
         self._wall_values = None
         self._center_before_turn(values)
         self.set_action("dreht rechts" if direction > 0 else "dreht links")
+        nudge = self._step_nudge(values, direction)
+        if nudge:
+            # Stufendrehung: 45°, kurz vor/zurück (weg von der Wand, die die Ecke streifen würde), 45°
+            self.trace("stufendrehung", versatz=nudge, werte=values)
+            self._rotate(direction * 45, snap=True)
+            self.drive_cm(nudge)
+            self._rotate(direction * 45, snap=True)
+            return
         self._rotate(direction * 90, snap=True)
+
+    def _step_nudge(self, values: dict | None, direction: int) -> float:
+        """Bei kleinem Gang: Versatz in cm (+ vor, − zurück) für die Stufendrehung, 0 = in einem Zug drehen. Die Ecke gegenüber der Drehrichtung
+        streift bei ca. 45° die Wand auf dieser Seite (Gegenseite offen: vorne frei) bzw. die Wand vorne; vor fährt von der Seitenwand weg,
+        zurück von der Wand vorne. Beide Wände (Ecke) oder keine: kein Versatz möglich bzw. nötig. Zurück nur, wenn hinten Platz bekannt ist."""
+        if not config.STEP_TURN or values is None or config.TILE_SIZE_CM - config.WALL_THICKNESS_CM >= config.STEP_TURN_GANG_CM:
+            return 0.0
+        limit = config.WALL_THRESHOLD_CM
+        near = lambda v: v is not None and v < limit        # noqa: E731
+        front = near(values.get("front"))
+        opposite = near(values.get("right" if direction < 0 else "left"))
+        if opposite and not front:
+            return config.STEP_TURN_NUDGE_CM
+        if front and not opposite:
+            room = self.rear_free_cm
+            return -config.STEP_TURN_NUDGE_CM if room is not None and room >= config.STEP_TURN_NUDGE_CM else 0.0
+        return 0.0
 
     def _rotate(self, deg: float, snap: bool = False):
         """Auf der Stelle drehen, positiv = rechts. Mit Gyro nach Winkel, sonst über die Encoder. snap: eine 90°-Drehung des Explorers,

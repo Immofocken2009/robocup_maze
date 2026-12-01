@@ -236,7 +236,8 @@ class Explorer:
         target = step(self.pos, way)
         avoid = {TileType.BLACK} if self.enter_red else {TileType.BLACK, TileType.RED}
         t0 = self.robot.time()
-        known = (not backward and config.KNOWN_SPEED_FACTOR > 1.0 and target in self.maze.visited
+        known = (not backward and config.KNOWN_SPEED_FACTOR > 1.0 and config.TILE_SIZE_CM - config.WALL_THICKNESS_CM >= config.STEP_TURN_GANG_CM
+                 and target in self.maze.visited
                  and target not in self.resense and self.pos not in self.resense and not self.maze.blocked(self.pos, way))
         self.robot.speed_factor = config.KNOWN_SPEED_FACTOR if known else 1.0     # bekannte Strecke: schneller (die Ziel-Kachel ist befahren)
         result = self.robot.backward() if backward else self.robot.forward(avoid)
