@@ -193,6 +193,7 @@ const robot = {
         const f = (v) => (typeof v === "number" ? v.toFixed(2) : "–");
         $("rs-gyro-rate").textContent = `${f(gy.rate)} °/s  /  ${f(gy.bias)} °/s`;
       }
+      $("rs-tile").textContent = typeof se.tile_cm === "number" ? `${se.tile_cm.toFixed(1)} cm` : "–";
       const bat = $("rb-battery");
       bat.textContent = se.battery === null ? "–" : `${se.battery.toFixed(2)} V`;
       bat.classList.toggle("low", s.battery_low);

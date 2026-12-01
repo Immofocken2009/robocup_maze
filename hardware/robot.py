@@ -92,6 +92,11 @@ class RealRobot(RobotInterface):
         self._enc_last: tuple[float, float] | None = None
         self._enc_bad: list[tuple[float, float]] = []
         self._enc_offset = (0.0, 0.0)
+        # Kachelgröße (Regelwerk 2027: 26-32 cm je Feld): am Start zwischen zwei Wänden ausmessen, siehe `_tile_sample`
+        if config.TILE_AUTO_APPLIED:
+            config.apply_tile_size(config.DEFAULT_TILE_SIZE_CM)      # ein früherer Roboter hat gemessen: neu beginnen
+        self._tile_base = config.TILE_SIZE_CM
+        self._tile_samples: list[float] = []
         # Gyro: aktueller Winkel (Grad, positiv = rechts, None = nicht brauchbar), Sollrichtung (Winkel zum Start + Vielfache von 90)
         # und Trimm aus den Seitenwänden (der Start stand nicht ganz gerade), gelerntes Vorhalten beim Drehen (Ausrollen)
         self.yaw: float | None = None
@@ -107,6 +112,7 @@ class RealRobot(RobotInterface):
 
     def start_clock(self, calibration_s: float = config.CALIBRATION_TIME_S):
         """Uhr starten; calibration_s: so viel der Spielzeit ist schon verbraucht (Kalibrieren)."""
+        self._tile_reset()
         self.calibration_s = calibration_s
         self.started_at = self.clock.monotonic()
         self.heading_ref, self.heading_trim, self._trim_set = None, 0.0, False     # der Start steht gerade: die Richtung jetzt ist Sollrichtung 0
@@ -123,6 +129,7 @@ class RealRobot(RobotInterface):
         self.rear_free_cm = None
         self.front_free_cm = None
         self._front_fresh = None
+        self._tile_reset()
         self._reset_encoder_check()
         self.heading_ref, self.heading_trim, self.turn_lead, self._trim_set = None, 0.0, config.GYRO_TURN_LEAD_DEG, False
         self.yaw, self._yaw_lost = None, False
@@ -164,7 +171,7 @@ class RealRobot(RobotInterface):
         color = self.color.last_color
         gyro = {"gyro": {**self.gyro.status(), "ref": None if self.heading_ref is None else round(self.heading_ref + self.heading_trim, 2)}} \
             if self.gyro is not None else {}
-        return {**self.us.last, **gyro,
+        return {**self.us.last, **gyro, "tile_cm": round(config.TILE_SIZE_CM, 1),
                 "rgbc": list(self.color.last_raw) if self.color.last_raw else None,
                 "color": COLOR_TO_TILE[color].value if color else None,
                 "encoders": [round(e) for e in self.encoders]}
@@ -199,6 +206,7 @@ class RealRobot(RobotInterface):
         self.walls = {side: v is not None and v < config.WALL_THRESHOLD_CM for side, v in values.items()}
         self.trace("wände", werte=values, wände=self.walls)
         self._wall_values = values
+        self._tile_sample(values)
         self.blind_streak = self.blind_streak + 1 if all(v is None for v in values.values()) else 0
         self.on_change()
         if self.blind_streak >= config.US_BLIND_STOP:
@@ -206,6 +214,36 @@ class RealRobot(RobotInterface):
             self.trace("ultraschall_blind", streak=self.blind_streak)
             raise SensorsBlind(config.US_BLIND_WARN)
         return self.walls
+
+    def _tile_reset(self):
+        """Neuer Lauf: das Kachelmaß vom Lauf davor verwerfen, am Start wird neu gemessen."""
+        self._tile_samples = []
+        if config.TILE_SIZE_CM != self._tile_base:
+            config.apply_tile_size(self._tile_base)
+            self.corridor_cm = config.CORRIDOR_CM
+
+    def _tile_sample(self, values: dict):
+        """Kachelraster aus einer Wandmessung zwischen zwei Wänden: Gang = links + rechts + Abstand der Seitensensoren, Raster = Gang + Wanddicke (unabhängig davon, ob er
+        mittig steht und von einer leichten Schräglage nur ein wenig). Erst `TILE_SAMPLES` Messungen (Median) legen das Maß für den Lauf fest, vorher gilt der Median bisheriger Messungen,
+        sobald er mehr als `TILE_APPLY_MIN_DELTA_CM` vom jetzigen Maß abweicht. Ohne zwei gegenüberliegende Wände (offener Raum, Ecke) bleibt das Maß wie es ist."""
+        if not config.TILE_AUTO or len(self._tile_samples) >= config.TILE_SAMPLES:
+            return
+        left, right = values.get("left"), values.get("right")
+        if left is None or right is None:
+            return
+        gap = left + right + config.ROBOT_WIDTH_CM - 2 * config.US_SIDE_INSET_CM
+        tile = gap + config.WALL_THICKNESS_CM
+        margin = config.TILE_MEASURE_MARGIN_CM
+        if not config.TILE_RANGE_CM[0] - margin <= tile <= config.TILE_RANGE_CM[1] + margin:
+            return
+        self._tile_samples.append(tile)
+        median = sorted(self._tile_samples)[len(self._tile_samples) // 2]
+        estimate = round(max(config.TILE_RANGE_CM[0], min(config.TILE_RANGE_CM[1], median)), 1)
+        applied = abs(estimate - config.TILE_SIZE_CM) >= config.TILE_APPLY_MIN_DELTA_CM
+        self.trace("kachel", gang=gap, kachel=tile, proben=len(self._tile_samples), schätzung=estimate, angewendet=applied)
+        if applied:
+            config.apply_tile_size(estimate, auto=True)
+            self.corridor_cm = config.CORRIDOR_CM
 
     def _center_before_turn(self, values: dict):
         """Vor dem Drehen mittig setzen, damit die Ecken (Drehkreis 12,8 cm) nicht an die Wände stoßen: vorne auf den Kachelmitten-Abstand zurück (Auslaufen ohne Bremse schiebt ihn zu nah an die Wand)

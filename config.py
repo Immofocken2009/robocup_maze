@@ -184,6 +184,28 @@ STEER_SIDE_MAX_CM = 55.0        # Seitenwand weiter weg: zum Lenken zu ungenau
 CORRIDOR_CM = 2 * SIDE_CENTER_CM                    # Startwert Gangbreite B = links + rechts (wird gemessen)
 CORRIDOR_MAX_CM = CORRIDOR_CM + TILE_SIZE_CM / 2    # links + rechts größer = breiter Raum, nähere Wand zählt
 
+# Kachelgröße am Start ausmessen (Regelwerk 2027 Final 4.1.2: Kacheln 26-32 cm je Feld). Der Roboter steht am Start zwischen zwei Wänden: Gang = links + rechts + Abstand der
+# Seitensensoren (Roboterbreite − 2 · Einbau nach innen), Kachelraster = Gang + Wanddicke. Alles, was vom Raster abhängt (Halteraster, Sollabstände, Gangbreite), wird mit
+# `apply_tile_size` umgestellt. Mehrdeutigkeit der Regel: "Tile ... area is the navigable space" könnte auch den Gang (26-32) meinen, dann wäre das Raster 28-34: beides abgedeckt.
+TILE_AUTO = True                # Kachelgröße am Start messen; False = fest TILE_SIZE_CM
+DEFAULT_TILE_SIZE_CM = 30.0     # Startwert je Lauf (Regelwerke 2016-2026)
+TILE_RANGE_CM = (26.0, 34.0)    # zulässiges Raster (Kachel 26-32 cm als Raster, oder Gang 26-32 cm plus Wand): das Messergebnis wird darauf begrenzt
+TILE_MEASURE_MARGIN_CM = 1.0    # eine einzelne Messung darf um so viel außerhalb liegen (Rauschen), weiter außerhalb ist es kein Gang (offener Raum, Ecke) und zählt nicht
+TILE_SAMPLES = 3                # so viele Messungen zwischen zwei Wänden (Median), danach bleibt das Maß für den Lauf fest
+TILE_APPLY_MIN_DELTA_CM = 0.4   # kleinere Abweichung vom jetzigen Maß wird nicht übernommen (Messrauschen)
+TILE_AUTO_APPLIED = False       # (intern) das Maß wurde vom Roboter gemessen und gesetzt: der nächste Roboter beginnt wieder mit DEFAULT_TILE_SIZE_CM
+
+
+def apply_tile_size(tile_cm: float, auto: bool = False):
+    """Kachelgröße setzen und alle davon abgeleiteten Werte neu rechnen (alles andere liest `config.TILE_SIZE_CM` beim Aufruf)."""
+    global TILE_SIZE_CM, FRONT_CENTER_CM, SIDE_CENTER_CM, CORRIDOR_CM, CORRIDOR_MAX_CM, TILE_AUTO_APPLIED
+    TILE_SIZE_CM = float(tile_cm)
+    FRONT_CENTER_CM = (TILE_SIZE_CM - WALL_THICKNESS_CM) / 2 - (ROBOT_LENGTH_CM / 2 - US_FRONT_INSET_CM)
+    SIDE_CENTER_CM = (TILE_SIZE_CM - WALL_THICKNESS_CM) / 2 - (ROBOT_WIDTH_CM / 2 - US_SIDE_INSET_CM)
+    CORRIDOR_CM = 2 * SIDE_CENTER_CM
+    CORRIDOR_MAX_CM = CORRIDOR_CM + TILE_SIZE_CM / 2
+    TILE_AUTO_APPLIED = auto
+
 # Schrägstand aus den Seitenwänden (statt Ausrichten an Wänden), am Kachelende geradedrehen
 HEADING_MIN_SAMPLES = 4         # so viele Seitenmessungen mit zwei Wänden braucht die Schätzung mindestens
 HEADING_MIN_SPAN_CM = 10.0      # über so viele cm Fahrt verteilt

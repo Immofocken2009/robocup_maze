@@ -64,20 +64,30 @@ Vorschlag zur Reihenfolge (jeweils mit Test im Generator, Entscheidung beim Proj
 **Stand:** Die Punkte 1 bis 6 sind nicht umgesetzt. **Umgesetzt am 2026-12-01** (Auftrag des Projektinhabers): schwere und extreme Labyrinthe im Generator und **32 echte Wettkampffelder 2023–2026** als Auswahl
 in der Simulation, siehe [historische_labyrinthe.md](historische_labyrinthe.md). Dort stehen auch die Ergebnisse der Fahrphysik auf diesen Feldern.
 
-## 4. Test mit abweichendem Kachelmaß (Final 4.1.2: 26–32 cm)
+## 4. Kachelmaß 26–32 cm (Final 4.1.2): Test und Messung am Start
 
-Skript `logs/kachelmass_test.py <Labyrinth> <Kachel> <Seed von> <bis>`: die Simulation baut das Feld mit der Kachelgröße T, der Roboter rechnet weiter mit 30 cm (Labyrinth „einfach“, mit Gyro,
-Rauschen, Schlupf, Drift, vier Seeds):
+Skript `logs/kachelmass_test.py <Labyrinth> <Kachel> <Seed von> <bis> [Messung 0|1]`: die Simulation baut das Feld mit der Kachelgröße T, der Roboter beginnt mit 30 cm (Labyrinth „einfach“, mit Gyro, Rauschen, Schlupf, Drift, vier Seeds).
 
-| Kachelgröße | fertig | Widersprüche je Lauf | Sim-Zeit |
-|---|---|---|---|
-| 30 cm | 4 von 4 | 0,0 | 100 s |
-| 32 cm | 4 von 4 | 0,0 | 102 s |
-| 28 cm (Wert des Drafts) | **0 von 4** | 1,2 | 85 s |
-| 26 cm | **2 von 4** | 13,8 | 147 s |
+**Ohne Messung** (Stand bis 2026-12-01, der Roboter rechnet fest mit 30 cm): 32 cm 4/4, 30 cm 4/4, **28 cm 0/4**, **26 cm 2/4** Läufe fertig.
 
-Ursachen: (1) **Der Drehkreis der Ecken (12,8 cm Radius, `CLAUDE.md`) passt erst ab einem Gang von 25,6 cm, also ab Kachel 27,6 cm** (Wand 2 cm): bei 28 cm bleiben 0,2 cm Luft, bei 26 cm streift jede Drehung,
-der Roboter blockiert und der Ultraschall meldet „kein Echo“ (`SensorsBlind`); (2) Halteraster, Wandabstandsraster der Lenkung und Positionszählung sind fest 30 cm: bei größerer Kachel (32 cm) geht es gut,
-weil die Wandmessung nachregelt. **Folge:** Auf Feldern mit Kacheln unter ca. 29 cm kann der Roboter nach dem jetzigen Aufbau nicht sicher fahren. In allen Regelwerken 2016–2026 sind die Kacheln 30 cm; die Felddateien von rescue.rcj.cloud
-enthalten **kein** Kachelmaß. Ob ein Veranstalter 2027 26–28 cm einsetzt, ist offen (im Forum klären). Mögliche Abhilfe (Entscheidung Projektinhaber): Kachelgröße aus Wandmessungen schätzen und `TILE_SIZE_CM` zur Laufzeit
-anpassen, Drehen mit Rückwärts-Zentrieren bei knappen Gängen, schmalere Ketten/Ecken.
+**Mit Messung am Start** (eingebaut am 2026-12-01 auf Wunsch des Projektinhabers, siehe unten): 
+
+| Kachelgröße | fertig | Widersprüche je Lauf | Sim-Zeit | gemessenes Maß |
+|---|---|---|---|---|
+| 26 cm | **2 von 4** | 7,0 | 88 s | 26,0–30,0 (in zwei Läufen kam es nicht mehr zur Messung) |
+| 27 cm | 4 von 4 | 0,0 | 102 s | 27,0 |
+| 28 cm | **4 von 4** (vorher 0/4) | 0,0 | 101 s | 28,0 |
+| 29 cm | 4 von 4 | 0,0 | 102 s | 29,0 |
+| 30 cm | 4 von 4 | 0,0 | 100 s | 30,0 |
+| 32 cm | 4 von 4 | 0,0 | 104 s | 32,0 |
+| 34 cm | 4 von 4 | 0,8 | 112 s | 34,0 |
+
+**Grenze bei 26 cm Raster** (Wand 2 cm → Gang 24 cm): der Drehkreis der Ecken (12,8 cm Radius, Durchmesser 25,6 cm) passt nicht in den Gang. Der Roboter streift beim Drehen auf der Stelle, auch mit richtig gemessenem Maß.
+**Mehrdeutigkeit der Regel:** das Glossar der Final-Fassung nennt „Tile: ... The tile's area is the navigable space by the robot“. Meint die Regel mit 26–32 cm den **befahrbaren Gang**, ist das Raster 28–34 cm und der Gang immer mindestens 26 cm:
+dann passt der Drehkreis immer (alle Werte von 27 bis 34 cm oben funktionieren). Meint sie das **Raster**, ist 26–27,6 cm nicht fahrbar. Der Roboter misst den Gang und rechnet das Raster daraus (Gang + Wanddicke 2 cm), er deckt beide Lesarten ab.
+
+**Wie die Messung arbeitet** (`RealRobot._tile_sample`, `config.apply_tile_size`): bei jeder Wandmessung (`read_walls`) mit Wand links **und** rechts: Gang = links + rechts + (Roboterbreite − 2 · seitlicher Einbau der Sensoren),
+Raster = Gang + `WALL_THICKNESS_CM`. Unabhängig davon, ob der Roboter mittig steht. Der Median der ersten drei solchen Messungen (`TILE_SAMPLES`) wird auf 26–34 cm begrenzt (`TILE_RANGE_CM`) und gilt dann für den ganzen Lauf; kleinere Abweichungen als 0,4 cm vom Startwert 30 werden nicht übernommen (Rauschen).
+Dabei werden Sollabstände vorne und seitlich (`FRONT_CENTER_CM`, `SIDE_CENTER_CM`), Gangbreite und Halteraster mit umgestellt. Steht der Roboter am Start nicht zwischen zwei Wänden (offener Start, Ecke), wird bei der nächsten Wandmessung zwischen zwei Wänden gemessen (bis dahin gilt 30 cm).
+Jeder neue Lauf beginnt wieder mit 30 cm (`start_clock`, `reset`, neuer Roboter). Die Webseite zeigt das gemessene Maß („Kachelgröße (gemessen)“), die Aufzeichnung hat den Rechenwert `kachel`. Aus: `TILE_AUTO = False`. Test: `tests/test_tile_size.py`.
+**Ungeprüft:** Wanddicke (2 cm angenommen: eine andere Dicke verschiebt das Raster um deren Differenz), echte Sensoren (der Ultraschall hat 0,4 cm Rauschen, der Median glättet), echte Läufe.

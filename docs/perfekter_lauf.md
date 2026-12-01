@@ -33,7 +33,7 @@ Praktisch: **heute holt der Roboter nur Checkpoints und blaue Kacheln und vermei
 | Rückzug in Stufen bei Schleifen/Rutschen/Festfahren | `[REAL]` | 2 Mal im Lauf 15:10, beide gelöst |
 | Positionsprüfung per Wandmuster, Kartenreparatur, „Freigabe statt Abbruch“ | `[SIM]` | im echten Lauf nicht ausgelöst |
 | Kettendrift ausgleichen (`MOTOR_TRIM_RIGHT`) | `[FEHLT]` | Wert 1,0, **nicht eingemessen** (`python3 -m tools.test_motors drift`) |
-| **Kachelgröße 26–32 cm je Feld** (Final 4.1.2): Roboter rechnet fest mit 30 cm; in der Simulation 28 cm 0/4, 26 cm 2/4, 32 cm 4/4 Läufe fertig | `[FEHLT]` Kachelmaß aus Wandmessungen schätzen, Drehen bei knappen Gängen (siehe [simulation_regelcheck.md](simulation_regelcheck.md) Abschnitt 4) |
+| **Kachelgröße 26–32 cm je Feld** (Final 4.1.2): der Roboter misst Gang und Raster am Start zwischen zwei Wänden (Median von 3 Messungen) und stellt Halteraster, Sollabstände und Gangbreite um | `[SIM]` 27–34 cm 4/4 Läufe fertig, 26 cm 2/4 (Drehkreis passt nicht in 24 cm Gang), 28 cm vorher 0/4; nicht echt geprüft, Wanddicke 2 cm angenommen (siehe [simulation_regelcheck.md](simulation_regelcheck.md) Abschnitt 4) |
 | Fahrstrecke/Drehzahlen bei normalem Tempo einmessen (`MOTOR_DEG_PER_CM` ca. 20,8 statt 18,29?) | `[TEIL]` | Gyro fängt den Drehfehler auf, Strecke nicht |
 | Schnellere Fahrt/Drehung (Tempo erhöhen) | `[FEHLT]` | Vorschlag offen, Entscheidung Projektinhaber |
 
@@ -133,7 +133,7 @@ Praktisch: **heute holt der Roboter nur Checkpoints und blaue Kacheln und vermei
 1. **Farbsensor kalibrieren** (Minuten, schaltet Checkpoints/blau/schwarz im echten Lauf frei).
 2. **Kettendrift einmessen** (Minuten).
 3. **Regelkonformität**: Einstellungen im Lauf einfrieren, Griff und Spannungsschalter prüfen, Höhe messen, Identification Light einbauen, LoP-Verfahren aufschreiben, **KI-Offenlegung** (jeweils klein, aber Pflicht oder Voraussetzung für Punkte).
-3b. **Kachelgröße**: Entscheidung, ob der Roboter 26–32 cm je Feld können soll (siehe oben).
+3b. **Kachelgröße am echten Feld prüfen**: Anzeige „Kachelgröße (gemessen)“ der Webseite am Start vergleichen (Maßband), Wanddicke messen.
 4. **Exit-Bonus** mit Light (nach 3).
 5. **Opfer**: Smiley-/Target-Erkennung mit Kamera, Kartenverwaltung, 15-cm-Stopp, Light-Blinken (großer Block).
 6. **Rettungspakete**: Mechanik, dann Ablauf.

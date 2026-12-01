@@ -51,7 +51,7 @@ Exit-Bonus auf der falschen Kachel und jede andere Benutzung der Identification 
 
 ### 0.2 Folge der Kachelspanne 26–32 cm für den Roboter
 
-Im Code steckt das Raster 30 cm im Halteraster (Abstand vorne = Kachelmitte + n · Kachelgröße), im Wandabstandsraster der Lenkung (Wand 5,25 + n · 30), in der Positionszählung und in den Zeitschätzungen. Bei 26 cm Kachel liegt die
+**Erledigt am 2026-12-01: der Roboter misst die Kachelgröße am Start** (siehe [simulation_regelcheck.md](simulation_regelcheck.md) Abschnitt 4). Hintergrund: Im Code steckte das Raster 30 cm im Halteraster (Abstand vorne = Kachelmitte + n · Kachelgröße), im Wandabstandsraster der Lenkung (Wand 5,25 + n · 30), in der Positionszählung und in den Zeitschätzungen. Bei 26 cm Kachel liegt die
 nächste Wand 4 cm früher, bei 32 cm 2 cm später. Das Ergebnis eines Simulationsversuchs mit abweichendem Raster steht in [simulation_regelcheck.md](simulation_regelcheck.md) Abschnitt 4.
 
 ---
