@@ -655,5 +655,104 @@ class AbortModeTest(unittest.TestCase):
         self.assertEqual(explorer.contradictions, 1)
 
 
+class DeadSensorTest(unittest.TestCase):
+    """Einzelner Ultraschallsensor ausgefallen: unbekannt statt offen (keine Stimme), Nachmessen mit einem anderen Sensor,
+    Sensor ignorieren, der der Karte widerspricht."""
+
+    def setup(self, readings=None, robot_class=SimRobot):
+        class Scripted(robot_class):
+            def read_walls(self):
+                return readings.pop(0) if readings else super().read_walls()
+
+        robot = Scripted(corridor_world(), time_limit_s=NO_LIMIT)
+        explorer = Explorer(robot, time_limit_s=NO_LIMIT)
+        explorer.maze.mark_visited((0, 0), TileType.NORMAL)
+        explorer.pos, explorer.heading = (0, 0), Dir.N
+        return robot, explorer
+
+    def test_unknown_side_gives_no_vote(self):
+        _, explorer = self.setup([{"front": None, "left": True, "right": True}])
+        explorer._sense_walls()
+        self.assertIsNone(explorer.maze.wall((0, 0), Dir.N))
+        self.assertEqual(explorer.maze.votes((0, 0), Dir.N), 0)
+        self.assertIs(explorer.maze.wall((0, 0), Dir.W), True)
+        self.assertEqual(explorer.down, {"front"})
+
+    def test_unknown_side_does_not_count_in_pattern_match(self):
+        _, explorer = self.setup()
+        for d, present in ((Dir.N, False), (Dir.E, True), (Dir.W, True)):
+            explorer.maze.set_wall((0, 0), d, present)
+        bad, known = explorer._mismatches((0, 0), {"front": None, "left": True, "right": True})
+        self.assertEqual((bad, known), (0, 2))
+
+    def test_fill_unknown_turns_and_measures_with_working_sensor(self):
+        """Vorne ausgefallen: die Kante vorne ist unbekannt, er dreht (R) und der linke Sensor misst sie."""
+        class Hidden(SimRobot):
+            """Der Sensor, der vorne zeigt, fällt aus (egal, wohin der Roboter schaut): vorne-Wert der Messung ist None."""
+            def read_walls(self):
+                return {**super().read_walls(), "front": None}
+
+        robot = Hidden(corridor_world(), time_limit_s=NO_LIMIT)
+        explorer = Explorer(robot, time_limit_s=NO_LIMIT)
+        explorer.maze.mark_visited((0, 0), TileType.NORMAL)
+        explorer.pos, explorer.heading = (0, 0), Dir.N
+        explorer._sense_walls()
+        self.assertIsNone(explorer.maze.wall((0, 0), Dir.N))
+        explorer._fill_unknown()
+        self.assertIs(explorer.maze.wall((0, 0), Dir.N), False)          # offen (Korridor geht nach Norden weiter), nachgemessen
+        self.assertIsNot(explorer.heading, Dir.N)                         # dafür hat er sich gedreht
+        self.assertTrue(any("nachmessen" in e for e in explorer.events), list(explorer.events))
+
+    def test_fill_unknown_without_time_does_nothing(self):
+        class Hidden(SimRobot):
+            def read_walls(self):
+                return {**super().read_walls(), "front": None}
+
+        robot = Hidden(corridor_world(), time_limit_s=NO_LIMIT)
+        explorer = Explorer(robot, time_limit_s=NO_LIMIT)
+        explorer.maze.mark_visited((0, 0), TileType.NORMAL)
+        explorer.pos, explorer.heading = (0, 0), Dir.N
+        explorer._sense_walls()
+        explorer._enough_time_for = lambda turn: False
+        explorer._fill_unknown()
+        self.assertIs(explorer.heading, Dir.N)
+        self.assertIsNone(explorer.maze.wall((0, 0), Dir.N))
+
+    def test_sensor_reporting_open_at_sure_walls_is_ignored_then_returns(self):
+        """Links meldet 2x „offen“, wo die Karte eine sichere Wand kennt (und vorne/rechts passen): ignorieren, bis er wieder Wand meldet."""
+        robot, explorer = self.setup()
+        for d, present in ((Dir.N, False), (Dir.E, True), (Dir.W, True)):
+            explorer.maze.set_wall((0, 0), d, present)           # hart gesetzt: sicher
+        good = {"front": False, "left": True, "right": True}
+        bad = {"front": False, "left": False, "right": True}
+        self.assertIs(explorer._trusted(dict(bad))["left"], False)               # 1. Widerspruch: noch ernst genommen
+        self.assertNotIn("left", explorer.ignored)
+        self.assertIsNone(explorer._trusted(dict(bad))["left"])                  # 2.: ignoriert
+        self.assertIn("left", explorer.ignored)
+        self.assertIsNone(explorer._trusted(dict(bad))["left"])
+        self.assertIs(explorer._trusted(dict(good))["left"], True)               # meldet wieder Wand an sicherer Wand: zählt wieder
+        self.assertNotIn("left", explorer.ignored)
+
+    def test_no_contradiction_when_other_sensors_do_not_fit_the_map(self):
+        """Passen auch die anderen Sensoren nicht zur Karte, ist eher die Position falsch: kein Sensor wird beschuldigt."""
+        _, explorer = self.setup()
+        for d, present in ((Dir.N, False), (Dir.E, True), (Dir.W, True)):
+            explorer.maze.set_wall((0, 0), d, present)
+        wrong = {"front": True, "left": False, "right": True}
+        for _ in range(4):
+            explorer._trusted(dict(wrong))
+        self.assertFalse(explorer.ignored)
+
+    def test_wall_set_by_blocked_is_not_sure(self):
+        _, explorer = self.setup()
+        explorer.maze.set_wall((0, 0), Dir.W, True)
+        explorer.block_walls.append(((0, 0), Dir.W))             # durch „Blockiert“ gesetzt: kein Beweis gegen den Sensor
+        explorer.maze.set_wall((0, 0), Dir.E, True)
+        explorer.maze.set_wall((0, 0), Dir.N, False)
+        for _ in range(4):
+            explorer._trusted({"front": False, "left": False, "right": True})
+        self.assertNotIn("left", explorer.ignored)
+
+
 if __name__ == "__main__":
     unittest.main()

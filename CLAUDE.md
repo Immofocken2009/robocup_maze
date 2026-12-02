@@ -40,7 +40,7 @@
      Python-Modul in `web/`; Tests je Modul eine Datei, gemeinsame Nachbauten in `tests/fakes.py`. Wer eine Funktion in ein anderes
      Modul verschiebt, lässt den Namen am alten Ort importierbar (Re-Export mit `# noqa: F401`), damit andere Agenten nichts anpassen müssen.
    - **Jeder Agent prüft selbst:** `python3 -m pyflakes <seine Dateien>` und die Tests seines Moduls (`python3 -m unittest tests.test_xyz`);
-     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 393 Tests, ca. 21 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 70 s) und bei
+     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 416 Tests, ca. 21 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 70 s) und bei
      Änderungen an `web/` den Browser-Test (siehe Befehle). Die Tests laufen auch ohne Pi: `brickpi3`, `lgpio`, `smbus2` werden
      optional importiert (fehlen sie, schlägt erst das Anlegen der Hardware-Objekte fehl, auf dem Pi ändert sich nichts).
    - **Nachrechnen bleibt 1:1:** Reihenfolge und Inhalt der Hardware-Aufrufe (`clock`, `motors`, `us`, `color`) und der `trace`-Aufrufe
@@ -685,6 +685,28 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
   hält der Roboter an, **seit 2026-12-02 ohne den Lauf zu beenden**: Motoren stromlos, Aktion „Ultraschall ausgefallen“, er misst alle
   `US_BLIND_RETRY_S`, bis ein Sensor wieder antwortet, und fährt dann weiter (Taster und Zeitlimit wirken; vorher `SensorsBlind`, Lauf beendet).
   Ein Sensor mit Echo genügt, damit nichts passiert.
+- **Einzelner Ultraschallsensor ausgefallen** (entschieden 2026-12-02, Vorgabe Projektinhaber: seine Seite darf nicht als „offen“ in die Karte; Erkennung **beides**
+  (lange kein Echo + Widerspruch zur Karte), Folge **unbekannt + nachmessen**): „kein Echo“ hieße sonst „keine Wand“.
+  - **Lange kein Echo** (`hardware/drive_math.EchoWatch`, im `RealRobot` als `echo_watch`): ausgefallen, wenn seit dem letzten Echo des Sensors mindestens `US_SILENT_MOVES` (2)
+    Fahrten, `US_SILENT_TURNS` (1) 90°-Drehungen und `US_SILENT_MIN` (10) Messungen ohne Echo vergangen sind (ein funktionierender Sensor sieht im Labyrinth fast immer eine Wand);
+    wieder da nach 2 Echos hintereinander mit höchstens `US_BACK_TOL_CM` (5) Unterschied. Jede Messung (`us.measure`, auch in `median`/`read_all`) wird gemeldet, die Messungen von
+    `poll_sensors` (nicht aufgezeichnet) nicht; Zurücksetzen bei `start_clock`/`reset`. `read_walls` liefert für den ausgefallenen Sensor `None` (unbekannt) statt `False`.
+    Traces `us_ausfall`, `us_zurück`; `RealRobot.us_warning()` = Warntext.
+  - **Widerspruch zur Karte** (`Explorer._trusted`): meldet ein Sensor „offen“ an einer sicheren Wand (Stimmen >= `WALL_VOTE_HARD` − 1, nicht durch „Blockiert“ gesetzt), während alle anderen
+    Sensoren mit bekannter Kante zur Karte passen (sonst ist eher die Position falsch), zählt das; nach `US_MAP_MISSES` (2) hintereinander wird er ignoriert (`explorer.ignored`), bis er
+    wieder eine Wand an einer sicheren Wand meldet. Traces `sensor_widerspruch`, `sensor_zurück`.
+  - **Unbekannt statt offen:** `None` gibt keine Stimme (`_sense_walls`) und zählt nicht im Wandmuster-Abgleich (`_mismatches`, `_locate`). `RobotInterface.read_walls` darf `None` liefern.
+  - **Nachmessen** (`Explorer._fill_unknown`, vor jeder Planung): hat die Kachel wegen eines ausgefallenen Sensors unbekannte Kanten, dreht er (R, L oder RR, die Drehung mit den meisten
+    nachgemessenen Kanten) und misst mit einem funktionierenden Sensor, höchstens 3 Mal, nur wenn die Zeit für Drehung und Heimweg reicht. Trace `nachmessen`.
+  - **Webseite:** `main.state_msg` zeigt `us_warning()` (nur wenn nicht „alle blind“) und für `explorer.ignored` eine eigene Warnung.
+  - **Simulation:** `SimUltrasonic.dead` (Menge von Seiten ohne Echo). **Messung** (Fahrphysik, Drift, Rauschen, Schlupf, Kettenfaktor, Gyro, 12 Seeds, Skript im Scratchpad, ohne/mit Erkennung):
+    alle Sensoren heil: einfach, sonderboeden, offener_raum unverändert 12/12, 0 Widersprüche, gleiche Zeit (**kein Fehlalarm**). **Linker Sensor tot:** einfach 12/12 beide, Widersprüche 324 → 60,
+    Zeit 212 → 154 s; offener_raum 12/12 beide, 349 → 91, 260 → 237 s; **sonderboeden 0/12 → 9/12, falsche Wände in der Karte 84 → 6**, Widersprüche 324 → 46.
+    **Grenze: vorderer Sensor tot** (4 Seeds): weiter 0/4 fertig (einfach 0/4 in beiden Fällen, mit Erkennung bricht er mit vielen falschen Wänden ab, statt nach 4 Kacheln festzuhängen).
+    Ursache nicht die Karte: ohne Sensor vorne fährt `forward` nur nach Encoder (kein Halt im Kachelraster, kein Wanderkennen vor der Fahrt, `DRIVE_SLIP` 12 %), die Position läuft weg,
+    und `_fill_unknown` dreht an fast jeder Kachel (ca. 8 s). Behebung (z.B. Halt nach Seitenwänden/Gyro, Encoder-Faktor lernen) wäre eine eigene Entscheidung des Projektinhabers (Regel 4).
+  - Tests: `EchoWatchTest`, `DeadSensorRobotTest`, `ProgramTest.test_state_has_warnings_…` (`tests/test_robot.py`), `DeadSensorTest` (`tests/test_explorer.py`, `tests/test_sim_hardware.py`),
+    Nachrechnen eines Laufs mit Ausfall 1:1 (`RunLogTest.test_replay_with_dead_ultrasonic_is_identical`). Ganze Suite 416 Tests grün. **Nicht auf dem echten Roboter geprüft.**
 - **Farbsensor einmessen** (entschieden 2026-11-04): `call.py --rgb` misst alle fünf Bodenfarben (Weiß, Schwarz, Blau,
   Silber, Rot; Blau/Silber/Rot überspringbar), einzelne Farben können neu eingemessen werden, danach Live-Erkennung. Seit 2026-11-11 mit Streuung (siehe unten).
 - **Farbsensor: Erkennung mit Streuung** (entschieden 2026-11-11, Vorgabe Projektinhaber): Vorher ein Rohwert je Farbe und „nächste Farbe

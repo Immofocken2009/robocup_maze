@@ -21,12 +21,13 @@ from tools.replay_run import replay_run
 
 
 def record(path: Path, lop_at_s: float | None = None, seed: int = 1, settings_file: Path | None = None,
-           calibrate: bool = True) -> Explorer:
+           calibrate: bool = True, dead: tuple[str, ...] = ()) -> Explorer:
     """Einen Lauf mit Rauschen und Schlupf aufzeichnen; lop_at_s: dann K3 drücken (Lack of Progress)."""
     world = SimWorld.load("sonderboeden")
     hw = SimHardware(world, noise=True, slip=True)
     hw.body.rng = random.Random(seed)
     hw.ultrasonic.rng = random.Random(seed + 1000)
+    hw.ultrasonic.dead |= set(dead)
     robot = SimDrivingRobot(hw)
     robot.settings_file = settings_file
     rec = Recorder()
@@ -95,6 +96,15 @@ class RunLogTest(unittest.TestCase):
     def test_replay_is_identical(self):
         record(self.path)
         same, report = replay_run(read_run(self.path)[0])
+        self.assertTrue(same, report)
+
+    def test_replay_with_dead_ultrasonic_is_identical(self):
+        """Lauf mit ausgefallenem Sensor (Erkennung, Nachmessen, Ignorieren): rechnet sich 1:1 nach."""
+        record(self.path, dead=("left",))
+        records, _ = read_run(self.path)
+        calcs = {r["what"] for r in records if r["k"] == "calc"}
+        self.assertIn("us_ausfall", calcs)
+        same, report = replay_run(records)
         self.assertTrue(same, report)
 
     def test_replay_of_backward_drive_is_identical(self):

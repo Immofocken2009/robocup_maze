@@ -384,6 +384,7 @@ class SimUltrasonic:
         self._last_ping = -math.inf
         self.calibration = None         # die Simulation misst ohne Fehler, keine Kalibrierung
         self.warning = None
+        self.dead: set[str] = set()     # ausgefallene Sensoren (Kabel ab): kein Echo, auch nicht an einer Wand (Tests, Vergleichsläufe)
 
     def ready(self) -> bool:
         return self.clock.monotonic() - self._last_ping >= config.US_CYCLE_S
@@ -393,8 +394,8 @@ class SimUltrasonic:
         if pause > 0:
             self.clock.sleep(pause)
         self._last_ping = self.clock.monotonic()
-        cm = self.body.distance(side)
-        if self.noise:
+        cm = None if side in self.dead else self.body.distance(side)
+        if cm is not None and self.noise:
             still = not any(self.body.speed)
             cm = None if self.rng.random() < US_DROPOUT else cm + self.rng.gauss(
                 0, US_NOISE_STILL_CM if still else US_NOISE_CM)

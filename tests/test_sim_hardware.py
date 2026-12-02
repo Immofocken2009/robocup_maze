@@ -279,6 +279,58 @@ class ExploreTest(unittest.TestCase):
                     self.check(world, *explore(world, noise=True, slip=True, seed=seed))
 
 
+class DeadSensorTest(unittest.TestCase):
+    """Ein Ultraschallsensor liefert nie ein Echo (`SimUltrasonic.dead`): der echte Fahrcode erkennt den Ausfall, keine falschen Wände."""
+
+    def run_dead(self, maze, dead, seed=0):
+        world = SimWorld.load(maze)
+        hw = SimHardware(world, noise=True, slip=True)
+        hw.body.rng = random.Random(seed)
+        hw.ultrasonic.rng = random.Random(seed + 1000)
+        hw.ultrasonic.dead |= set(dead)
+        robot = SimDrivingRobot(hw)
+        explorer = Explorer(robot)
+        robot.start_clock()
+        try:
+            explorer.run()
+        except TimeUp:
+            explorer.mode = "Zeit abgelaufen"
+        return world, robot, explorer
+
+    def wrong_walls(self, world, explorer):
+        return [(pos, d) for pos, d, present in explorer.maze.walls()
+                if present != world.wall(world.to_world(pos), world.to_world_dir(d))]
+
+    def test_dead_sensor_has_no_echo(self):
+        hw = SimHardware(corridor(3))
+        hw.ultrasonic.dead.add("left")
+        self.assertIsNone(hw.ultrasonic.measure("left"))
+        self.assertIsNotNone(hw.ultrasonic.measure("right"))
+
+    def test_dead_left_sensor_is_detected_and_map_is_correct(self):
+        world, robot, explorer = self.run_dead("einfach", {"left"})
+        self.assertTrue(robot.echo_watch.failed["left"])
+        self.assertEqual(explorer.mode, "fertig")
+        self.assertEqual({world.to_world(p) for p in explorer.maze.visited}, world.reachable_tiles())
+        self.assertEqual(self.wrong_walls(world, explorer), [])
+        self.assertIn("Ultraschall links", robot.us_warning())
+
+    def test_dead_sensor_gives_fewer_contradictions_than_blind_trust(self):
+        _, _, with_watch = self.run_dead("einfach", {"left"})
+        with mock.patch.object(config, "US_SILENT_MIN", 10 ** 9), mock.patch.object(config, "US_MAP_MISSES", 10 ** 9):
+            _, _, without = self.run_dead("einfach", {"left"})
+        self.assertLess(with_watch.contradictions, without.contradictions)
+
+    def test_no_false_alarm_with_all_sensors_working(self):
+        for maze in ("einfach", "offener_raum"):
+            with self.subTest(maze=maze):
+                world, robot, explorer = self.run_dead(maze, set())
+                self.assertFalse(any(robot.echo_watch.failed.values()))
+                self.assertFalse(explorer.ignored)
+                self.assertEqual(explorer.mode, "fertig")
+                self.assertEqual(explorer.contradictions, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
 

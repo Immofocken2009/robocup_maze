@@ -14,6 +14,7 @@ from unittest import mock
 
 import config
 from hardware.color_sensor import classify
+from hardware.drive_math import EchoWatch
 from hardware.robot import (HeadingEstimate, LackOfProgress, RunStopped, arrival_fix, arrival_target,
                             stop_distance, stop_median)
 from navigation.maze_map import TileType
@@ -116,6 +117,134 @@ class SensorsBlindTest(unittest.TestCase):
         self.assertEqual(robot.action, "Ultraschall ausgefallen")
 
 
+class EchoWatchTest(unittest.TestCase):
+    """Einzelner Ultraschallsensor ausgefallen: lange kein Echo (EchoWatch) -> seine Seite ist unbekannt (None), nicht „offen“."""
+
+    def silent(self, watch, side="left", n=config.US_SILENT_MIN, moves=config.US_SILENT_MOVES, turns=config.US_SILENT_TURNS):
+        for _ in range(moves):
+            watch.moved()
+        for _ in range(turns):
+            watch.turned()
+        return [watch.sample(side, None) for _ in range(n)]
+
+    def test_failed_only_after_enough_silence_in_all_three_counts(self):
+        for kwargs in ({"n": config.US_SILENT_MIN - 1}, {"moves": config.US_SILENT_MOVES - 1}, {"turns": config.US_SILENT_TURNS - 1}):
+            with self.subTest(**kwargs):
+                watch = EchoWatch()
+                self.silent(watch, **kwargs)
+                self.assertFalse(watch.failed["left"])
+        watch = EchoWatch()
+        results = self.silent(watch)
+        self.assertTrue(watch.failed["left"])
+        self.assertEqual(results.count("aus"), 1)               # nur einmal gemeldet
+        self.assertEqual(results[-1], "aus")
+        self.assertFalse(watch.failed["right"])                 # die anderen Sensoren bleiben unberührt
+
+    def test_echo_resets_silence(self):
+        watch = EchoWatch()
+        self.silent(watch, n=config.US_SILENT_MIN - 1)
+        watch.sample("left", 12.0)                              # ein Echo: Zählung beginnt neu
+        self.silent(watch, n=config.US_SILENT_MIN - 1, moves=0, turns=0)
+        self.assertFalse(watch.failed["left"])
+
+    def test_comes_back_after_two_matching_echoes_not_after_one_spike(self):
+        watch = EchoWatch()
+        self.silent(watch)
+        self.assertIsNone(watch.sample("left", 4.0))            # Störimpuls: noch nicht wieder da
+        self.assertIsNone(watch.sample("left", None))
+        self.assertTrue(watch.failed["left"])
+        self.assertIsNone(watch.sample("left", 20.0))
+        self.assertEqual(watch.sample("left", 21.5), "zurück")  # zwei passende Echos hintereinander
+        self.assertFalse(watch.failed["left"])
+
+    def test_two_echoes_far_apart_do_not_count(self):
+        watch = EchoWatch()
+        self.silent(watch)
+        watch.sample("left", 4.0)
+        self.assertIsNone(watch.sample("left", 4.0 + config.US_BACK_TOL_CM + 1))
+        self.assertTrue(watch.failed["left"])
+
+    def test_reset(self):
+        watch = EchoWatch()
+        self.silent(watch)
+        watch.reset()
+        self.assertFalse(any(watch.failed.values()))
+        self.assertEqual(watch.info("left"), {"ohne_echo": 0, "fahrten": 0, "drehungen": 0})
+
+
+class DeadSensorRobotTest(unittest.TestCase):
+    """RealRobot mit einem Sensor ohne Echo (nachgebaut): read_walls meldet seine Seite als unbekannt, Warnung, Trace."""
+
+    def make(self, dead="left"):
+        body = Body(wall_cm=None)
+        us = FakeUltrasonic(body)
+        measure = us.measure
+        us.measure = lambda side: (setattr(us, "last", {**us.last, side: None}) or None) if side == dead else measure(side)
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
+        seen = []
+        robot.trace = lambda what, **v: seen.append((what, v))
+        robot.start_clock()
+        return robot, seen
+
+    def age(self, robot):
+        """Fahrten und Drehungen melden, wie sie der Fahrcode zählt."""
+        for _ in range(config.US_SILENT_MOVES):
+            robot.echo_watch.moved()
+        for _ in range(config.US_SILENT_TURNS):
+            robot.echo_watch.turned()
+
+    def test_dead_sensor_side_is_unknown_not_open(self):
+        robot, seen = self.make("left")
+        walls = robot.read_walls()
+        self.assertIs(walls["left"], False)                     # anfangs: kein Echo = offen (noch kein Verdacht)
+        self.assertIsNone(robot.us_warning())
+        self.age(robot)
+        for _ in range(config.US_SILENT_MIN):
+            walls = robot.read_walls()
+        self.assertIsNone(walls["left"])                        # ausgefallen: unbekannt
+        self.assertIs(walls["right"], True)                     # die anderen Seiten messen normal
+        self.assertIn("us_ausfall", [w for w, _ in seen])
+        self.assertIn("links", robot.us_warning())
+
+    def test_poll_sensors_do_not_count(self):
+        """Messungen im Stand (Anzeige) sind nicht aufgezeichnet und zählen nicht für den EchoWatch."""
+        robot, _ = self.make("left")
+        self.age(robot)
+        for _ in range(10):
+            robot.poll_sensors()
+        self.assertFalse(robot.echo_watch.failed["left"])
+
+    def test_sensor_back_resets_warning(self):
+        robot, seen = self.make("left")
+        self.age(robot)
+        for _ in range(config.US_SILENT_MIN):
+            robot.read_walls()
+        self.assertIsNotNone(robot.us_warning())
+        robot.us.measure = FakeUltrasonic(Body(wall_cm=None)).measure
+        robot._watch_echoes()
+        robot.read_walls()
+        robot.read_walls()
+        self.assertFalse(robot.echo_watch.failed["left"])      # (vorne ohne Wand im Nachbau: darüber sagt der Test nichts)
+        self.assertNotIn("links", robot.us_warning() or "")
+        self.assertIn("us_zurück", [w for w, _ in seen])
+
+    def test_new_run_forgets_failure(self):
+        robot, _ = self.make("left")
+        self.age(robot)
+        for _ in range(config.US_SILENT_MIN):
+            robot.read_walls()
+        self.assertTrue(robot.echo_watch.failed["left"])
+        robot.start_clock()
+        self.assertFalse(robot.echo_watch.failed["left"])
+
+    def test_forward_and_turns_are_counted(self):
+        robot, _ = self.make("left")
+        robot.forward({TileType.BLACK})
+        robot.turn_right()
+        self.assertEqual(robot.echo_watch.info("left")["drehungen"], 1)
+        self.assertGreaterEqual(robot.echo_watch.info("left")["fahrten"], 1)
+
+
 class HardwareWaitTest(unittest.TestCase):
     """Antwortet der BrickPi3 nicht (Motors liefert None), wartet der Fahrcode an Ort und Stelle und fährt danach weiter (seit 2026-12-02,
     vorher brach eine Ausnahme den Lauf ab)."""
@@ -187,6 +316,21 @@ class ProgramTest(unittest.TestCase):
             self.assertEqual(program.wait_for("start"), "start")
         self.assertGreater(len(calls), 1)                       # nach dem Fehler weiter gelesen
         self.assertIsNone(program.error)                        # und der Fehler ist wieder weg
+
+    def test_state_has_warnings_for_failed_and_ignored_ultrasonic(self):
+        from navigation.explorer import Explorer
+        program = self.make()
+        robot = program.robot
+        robot.read_walls()                  # Seiten haben ein Echo: nicht „alle blind“
+        robot.echo_watch.failed["left"] = True
+        program.explorer = Explorer(robot)
+        program.explorer.ignored.add("front")
+        warnings = program.state_msg()["warnings"]
+        self.assertTrue(any("Ultraschall links" in w and "ausgefallen" in w for w in warnings), warnings)
+        self.assertTrue(any("Ultraschall vorne" in w and "widerspricht der Karte" in w for w in warnings), warnings)
+        robot.echo_watch.failed["left"] = False
+        program.explorer.ignored.clear()
+        self.assertFalse(any("Ultraschall" in w for w in program.state_msg()["warnings"]))
 
     def test_closing_ends_the_lack_of_progress_wait_like_k2(self):
         program = self.make()

@@ -26,7 +26,7 @@ from hardware.gyro import Gyro
 from hardware.motors import Motors
 from hardware.robot import LackOfProgress, RealRobot, RunStopped, TimeUp
 from hardware.run_log import Clock, Recorder
-from hardware.ultrasonic import Ultrasonic
+from hardware.ultrasonic import NAMES, Ultrasonic
 from navigation.explorer import Explorer
 from vision.camera import CameraFeed
 
@@ -399,6 +399,11 @@ class RobotProgram:
                 msg["warnings"].append(r.us.warning)
             if r.us_blind():
                 msg["warnings"].append(config.US_BLIND_WARN)
+            elif r.us_warning():
+                msg["warnings"].append(r.us_warning())
+            if e and e.ignored:
+                msg["warnings"].append("Ultraschall " + ", ".join(NAMES[s] for s in sorted(e.ignored))
+                                       + " widerspricht der Karte (meldet offen an sicheren Wänden), wird ignoriert")
             if self.brick_warning:
                 msg["warnings"].append(self.brick_warning)
             if self.gyro_warning:
