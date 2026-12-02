@@ -276,9 +276,9 @@ BLUE_WAIT_S = 5.0           # auf blauer Kachel 5 s am Stück stehen (3.2.5)
 TIME_LIMIT_S = 8 * 60       # 8 Minuten pro Spiel inkl. Kalibrieren (5.3.1)
 CALIBRATION_TIME_S = 40.0   # so viel der 8 Minuten ist beim Start schon verbraucht (Kalibrieren), wenn K1 zweimal gedrückt wird
 START_DOUBLE_S = 1.0        # zweiter K1 höchstens so lange nach dem ersten = Start mit Kalibrierzeit (einmal K1 = ohne)
-EXIT_SIGNAL_S = 7.0         # Zeit, die der Heimweg für das Exit-Licht einplant (EXIT_LIGHT_S plus Puffer)
 EXIT_LIGHT_S = 6.0          # am Start still stehen und die Identification Light so lange einschalten (2027 Final 5.6.12: mindestens 5 s)
 EXIT_LIGHT_MODE = "dauer"   # "dauer" = Dauerlicht (so steht es im Final-Regelwerk), "blink" = 500 ms an / 500 ms aus
+EXIT_SIGNAL_S = EXIT_LIGHT_S + 0.5   # Zeit, die der Heimweg für das Exit-Licht einplant (das Licht plus Einschalten)
 LIGHT_PERCENT = 100         # Helligkeit der BrickPi3-LED (Identification Light), 0 = aus; -1 gibt sie an die Firmware zurück
 # Schneller auf bekannten Strecken: Ziel-Kachel schon besucht (Weg frei befahren, Wände bekannt) = höheres Fahrtempo.
 KNOWN_SPEED_FACTOR = 1.3    # Faktor auf DRIVE_SPEED_DPS (1.0 = aus); der Abschalt-Vorhalt wächst mit; nur bei Gang >= STEP_TURN_GANG_CM (bei kleinem Gang in der Simulation Positionsverlust)
@@ -287,7 +287,6 @@ KNOWN_SPEED_AFTER_S = 0.0   # (frei) frühestens ab dieser Spielzeit
 STEP_TURN = True                # False = immer in einem Zug drehen
 STEP_TURN_GANG_CM = 27.0        # nur wenn der befahrbare Gang (Raster - Wanddicke) kleiner ist als das (Kachel 26-32 cm, Forum: Gang)
 STEP_TURN_NUDGE_CM = 1.5        # so weit vor oder zurück zwischen den beiden Hälften (bei 45° gibt das ca. 1 cm seitlich)
-TIME_MARGIN_S = 20.0        # Sicherheitspuffer für den Heimweg
 
 # Punkte (5.6)
 POINTS_CHECKPOINT = 10
@@ -306,8 +305,14 @@ MOVE_BACK_TIME_S = MOVE_TIME_S   # eine Kachel rückwärts: wie vorwärts gesch�
                             # Vorhalt am Ziel; gleiche Fahrstrecke und Tempo). MESSEN!
 TURN_TIME_S = 2.0           # eine 90°-Drehung (Fahrphysik: 1,9 s). MESSEN!
 BACKOFF_TIME_S = 2.0        # schwarze/rote Kachel erkannt, anhalten und zurück. MESSEN!
-TIME_LEARN_MIN = 2          # ab so vielen gemessenen Aktionen einer Art nimmt der Explorer das Mittel aus dem Lauf, wenn es größer
-                            # als der Wert oben ist (Zentrieren, Schleifen, Nachsetzen verlängern die Fahrten); Heimweg-Schätzung
+MOVE_MEASURE_S = 0.6        # davon Boden- und Wändemessen am Kachelende (läuft nicht schneller, wenn die Fahrt schneller ist; Startwert für "K")
+# Heimweg-Rechnung (Konzept in plan.md): Zeiten je Aktionsart (N neue Kachel, F bekannte, K bekannte schnell, B rückwärts, T Drehung) aus dem Lauf lernen
+# (Mittel und Streuung, zum Startwert geschrumpft), dazu ein Puffer, der mit der Unsicherheit wächst, statt 20 s pauschal.
+TIME_PRIOR_N = 2.0          # Gewicht des Startwerts (config) in Messungen: Erwartung = (n · Mittel + TIME_PRIOR_N · Startwert) / (n + TIME_PRIOR_N)
+TIME_PRIOR_SIGMA_FRAC = 0.25    # Startstreuung einer Aktion als Anteil des Startwerts (bis genug gemessen ist)
+TIME_SAFETY_Z = 1.64        # Puffer = TIME_MARGIN_S + TIME_SAFETY_Z · Streuung des Wegs (1,64 = 95 % einseitig)
+TIME_MARGIN_S = 8.0         # Mindestpuffer für Unvorhergesehenes (ein Rückzug, ein Umweg), auch bei sicherer Schätzung
+TIME_ALT_MAX = 12           # passt das nächste Ziel nicht mehr: so viele andere Grenzkacheln (nach Entfernung) werden noch auf „passt noch“ geprüft
 
 # --- Wegplanung (Kosten für Dijkstra, geschätzte Sekunden plus Aufschlag; Vorgabe Projektinhaber 2026-11-11) ---
 PLAN_TURN_PENALTY_S = 1.0       # Drehung kostet zusätzlich Genauigkeit (Ecken streifen, Kettenschlupf)
