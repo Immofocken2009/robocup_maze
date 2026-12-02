@@ -1,5 +1,6 @@
 """Tests der Kameraauswertung (vision/analysis.py) und der Bildschleife (vision/camera.py), ohne Kamera."""
 import threading
+import time
 import unittest
 
 try:
@@ -84,13 +85,18 @@ class AnalysisTest(unittest.TestCase):
 
 
 class FakeSource:
-    def __init__(self, frames):
+    def __init__(self, frames, interval: float = 0.0):
+        """interval: so lange je Bild warten (die echte Kamera liefert im Takt CAM_FPS; ohne Takt sind 200 Bilder auf einem
+        schnellen Rechner in Bruchteilen einer Sekunde aufgebraucht)."""
         self.frames = list(frames)
+        self.interval = interval
         self.closed = False
 
     def capture(self, full=False):
         if not self.frames:
             raise RuntimeError("keine Bilder mehr")
+        if self.interval:
+            time.sleep(self.interval)
         frame = self.frames.pop(0)
         return frame, (frame if full else None)
 
@@ -169,12 +175,11 @@ class RecordingTest(unittest.TestCase):
     def record(self, mode, fps, frames=200, wait=0.6):
         config.CAM_RECORD_MODE, config.CAM_DEBUG_FPS, config.CAM_REC_FPS = mode, fps, fps
         frame = image(lambda y, x: np.where(x < 240, 200, 90))
-        feed = CameraFeed(lambda m: None, wanted=lambda: False, source_factory=lambda: FakeSource([frame] * frames),
+        feed = CameraFeed(lambda m: None, wanted=lambda: False, source_factory=lambda: FakeSource([frame] * frames, 1 / config.CAM_FPS),
                           encode=lambda rgb, q: b"JPEG%d" % rgb.shape[1])     # kein echtes JPEG nötig: Bytes zählen
         rec = FakeRec(self.path)
         feed.start()
         feed.start_recording(rec)
-        import time
         time.sleep(wait)
         info = feed.recording_info()
         feed.close()

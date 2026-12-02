@@ -40,7 +40,7 @@
      Python-Modul in `web/`; Tests je Modul eine Datei, gemeinsame Nachbauten in `tests/fakes.py`. Wer eine Funktion in ein anderes
      Modul verschiebt, lässt den Namen am alten Ort importierbar (Re-Export mit `# noqa: F401`), damit andere Agenten nichts anpassen müssen.
    - **Jeder Agent prüft selbst:** `python3 -m pyflakes <seine Dateien>` und die Tests seines Moduls (`python3 -m unittest tests.test_xyz`);
-     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m unittest discover -s tests`, 282 Tests, ca. 105 s) und bei
+     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m unittest discover -s tests`, 348 Tests, ca. 105 s nacheinander) und bei
      Änderungen an `web/` den Browser-Test (siehe Befehle). Die Tests laufen auch ohne Pi: `brickpi3`, `lgpio`, `smbus2` werden
      optional importiert (fehlen sie, schlägt erst das Anlegen der Hardware-Objekte fehl, auf dem Pi ändert sich nichts).
    - **Nachrechnen bleibt 1:1:** Reihenfolge und Inhalt der Hardware-Aufrufe (`clock`, `motors`, `us`, `color`) und der `trace`-Aufrufe
@@ -858,6 +858,28 @@ Simulationslauf über den WebSocket. Außerdem: `main.py` beendet sich nicht meh
   (nur wenn vorhanden; alte Aufzeichnungen und das Nachrechnen bleiben gleich, `tools/replay_run.py` prüft `kw` nicht).
 - Tests: `tests/test_robot.py` (`ProgramTest`), `tests/test_hardware.py`, `tests/test_run_log.py`.
 
+### Durchsicht 2026-12-02 (Fehler, doppelter Code, Vereinfachungen; Branch `claude/funny-brown-kabn1j`, Grundlage `c60dda2`)
+
+Vom Projektinhaber beauftragt („Fehler suchen, doppelten Code und Vereinfachungen, beheben“). Behoben (348 Tests grün, pyflakes nur die gewollten Re-Exporte):
+- **Gyro-Sollrichtung bei 90°-Drehung ohne Gyro-Wert** (`RealRobot._rotate`): lieferte das Gyro gerade `None` (eine Lesung ohne Antwort), drehte die Drehung nach
+  Encoder, `heading_ref` blieb aber stehen. Sobald das Gyro wieder Werte lieferte, lag die Sollrichtung 90° daneben, und die Lenkung nach Gyro sowie das Geradedrehen am Kachelende
+  zogen bis zu `GYRO_FIX_MAX_DEG` je Kachel in die alte Richtung. Jetzt dreht `heading_ref` bei `snap` auch ohne Gyro-Wert mit (nur wenn sie schon gesetzt ist).
+  Test `test_snap_turn_without_gyro_value_still_turns_heading_ref`.
+- **Alte Ankunftsmessung nach einem Rückzug** (`RealRobot.forward`): schlug die Fortschrittsprüfung fehl und folgte ein Rückzug, blieb deren Messung `arrived` stehen. Lag
+  die nächste Ankunft unter `PROGRESS_MIN_CM` (z.B. nach dem 2. Rückzug, die Strecke beginnt bei 0), übernahm `_settle` diesen veralteten Abstand. Jetzt wird `arrived` beim
+  Rückzug gelöscht und `_settle` misst neu. Aufzeichnungen, in denen genau das vorkam, rechnen sich nur noch mit dem im Kopf genannten Git-Stand nach.
+- **Generator, schwarze Kacheln** (`simulation/maze_generator.generate`): bei Schwierigkeit 1/2 wurde eine Anzahl über 3 (z.B. 4) auf 3 gekürzt. Jetzt kommen die Zusatzkacheln
+  nur unter 3 dazu, mehr bleibt unverändert. Test `test_more_black_than_official_is_kept`.
+- **Kameratest** `test_rate_is_limited`: die nachgebaute Kamera lieferte ohne Takt, 200 Bilder waren auf schnellen Rechnern vor Ende der Wartezeit aufgebraucht (Fehlschlag
+  ohne Codefehler). `FakeSource` liefert jetzt im Takt `CAM_FPS`.
+- **Doppelter Code zusammengefasst** (Verhalten gleich): `maze_map.wall_follow_tiles` (Wandfolgen links/rechts für `MazeMap.linear_tiles` und `SimWorld.linear_tiles`),
+  `hardware.gyro.status_of` (Statusmeldung für `Gyro` und `SimGyro`), `HeadingEstimate.degrees` nutzt `fit_slope` (bitgleich), `Explorer._execute` L/R in einem Zweig, Ende von
+  `Explorer._explore` ohne doppelte Abfrage, `estimate_time` vereinfacht, `SimSession.load` rechnet die erreichbaren Kacheln nur einmal.
+- **Entfernt (unbenutzt):** `ColorSensor.read_floor` (Doppel von `RealRobot._measure_floor`, samt `FakeColor.read_floor`), `RealRobot._float_state`, vier ungenutzte
+  `l, r = self.encoders` in `forward` (reines Attribut, keine Hardware-Lesung: das Nachrechnen bleibt 1:1).
+
+Gefunden, **nicht behoben** (Entscheidung Projektinhaber, Regel 4), siehe „Offene Fragen“: „Fehlerfunde aus der Durchsicht am 2026-12-02“.
+
 ### Gestaltung der Webseite
 
 - **Schlicht**, soll nicht nach typischer KI-Seite aussehen.
@@ -1014,12 +1036,27 @@ Positionsfehler summieren sich. Kamera: 103 Bilder, 44 MB, nichts verworfen; Ein
 Farbsensor weiterhin nicht kalibriert (alle Böden „normal“).
 
 **Fehlerfunde aus der Durchsicht am 2026-11-16**, noch offen (Behebung ändert Verhalten; Entscheidung Projektinhaber):
-- `RealRobot.drive_cm`: `front_free_cm` wird um `+ cm` verändert, müsste aber `− cm` sein (vorwärts fahren verbraucht freien Raum
-  vorne, rückwärts gewinnt ihn). Wirkung klein: nach einer 90°-Drehung wird der Wert ohnehin auf None gesetzt; falsch ist er nur nach
-  dem Zurücksetzen in `forward` (Schleifen/Rutschen/Schwarz) und bei der Vorfahrt in `_center_before_turn` nach vorne.
-  Vorschlag: `self.front_free_cm = max(0.0, self.front_free_cm - cm)`.
-- `tools/test_motors.py drehen`: `robot.turn_right()` zentriert seit 2026-11-11 vor jeder Drehung (misst Wände, setzt evtl. zurück).
-  Beim Einmessen von `MOTOR_DEG_PER_90` im freien Raum passiert nichts, in der Nähe von Wänden verfälscht es die Messung; ggf. `_rotate(90)` benutzen.
+- ~~`RealRobot.drive_cm`: Vorzeichen von `front_free_cm`~~: **erledigt** seit 2026-11-17 (`- cm`, Test `FrontFreeTest`).
+- `tools/test_motors.py drehen`: `robot.turn_right()` zentriert seit 2026-11-11 vor jeder Drehung (misst Wände, setzt evtl. zurück),
+  seit 2026-12-01 bei kleinem Gang evtl. als Stufendrehung (2 × 45° mit Versatz) und mit Gyro nach Gyro statt nach Encoder.
+  Beim Einmessen von `MOTOR_DEG_PER_90` verfälscht das die Messung; ggf. `_rotate_encoder(90)` benutzen.
+
+**Fehlerfunde aus der Durchsicht am 2026-12-02**, noch offen (Behebung ändert Verhalten oder ist Geschmackssache; Entscheidung Projektinhaber):
+- **Positionskorrektur überspringt Blau/Checkpoint:** korrigiert `Explorer._forward` die Position per Wandmuster (`_check_tile` → `_locate`), gibt es sofort False zurück.
+  Ist die richtige Kachel blau oder silber, fehlen die 5 s Warten bzw. die Checkpoint-Speicherung dort.
+- **BLOCKED vor der Fahrt setzt die Wand hart** (`block_walls`, ±3 Stimmen): eine einzige frische Messung unter `WALL_THRESHOLD_CM` (z.B. Störimpuls 2,6–8 cm) braucht drei
+  Gegenstimmen, um wieder zu kippen. Nur `_relax_map` gibt sie frei, wenn sonst kein Weg bleibt.
+- **Gyro nach FIFO-Überlauf für den Rest des Laufs aus:** `Gyro.poll` meldet nach einem Überlauf bis `restart()` nur None, `restart()` kommt aber erst bei
+  `start_clock`/`relocated`/`reset`. Ein einzelner Hänger über ca. 2,5 s (z.B. langes Blau-Warten ohne Abfrage) schaltet das Gyro also bis zum Laufende ab.
+- **`main.py` schaltet die Motoren mit `robot.motors.float()`** statt `robot._float()` ab (nur Stil: alle Ausnahmen aus dem Fahrcode rufen vorher schon
+  `_float()` auf, `_powered` stimmt also; nur nach einem unerwarteten Fehler bliebe es True, dann ist der Lauf aber ohnehin zu Ende).
+- **Ultraschall nach Kalibrierung negativ möglich** (Faktor · gemessen + Versatz bei negativem Versatz und sehr kleinem Rohwert). Vorschlag: auf 0 begrenzen.
+- **Kachelgröße aus dem oberen Median** (`RealRobot._tile_sample` bei gerader Anzahl): bei 2 Werten zählt der größere. Wirkung klein.
+- **Simulation: `robot_size` der Webseite** rechnet mit dem globalen `config.TILE_SIZE_CM`, das der Sim-Roboter mit der Kachelmessung verstellt. Die Anzeige der
+  Robotergröße ist dann auf Feldern ≠ 30 cm leicht falsch.
+- **Webseite:** der Sende-Task je Browser (`web/server.py`) endet bei einem Sendefehler still, die Warteschlange des Browsers wächst danach ohne Grenze (nur
+  `send_cam` begrenzt). `ColorSensor` prüft nicht wie `Gyro`, ob `smbus2` fehlt (Fehlermeldung unklarer). `Recordings.list` kann bei einer gerade
+  gelöschten Datei an `stat()` scheitern. `web/settings.py` hat uneinheitliche Leerzeilen (PEP 8).
 
 - **Erkundung bricht mit der echten Drift/Schlupf in der Simulation teils ein** (2026-11-10): ohne Ausgleich nur 3 von 6 bzw. 1 von 6
   Läufen komplett; mit Kettenfaktor besser (siehe „Drift-Ausgleich Kettenfaktor“), aber noch nicht immer. Weiter: Orientierung nach

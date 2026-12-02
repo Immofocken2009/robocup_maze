@@ -95,12 +95,8 @@ def estimate_time(maze: MazeMap, pos: Pos, heading: Dir, actions: list[str],
     t = {"F": config.MOVE_TIME_S, "B": config.MOVE_BACK_TIME_S, "T": config.TURN_TIME_S, **(times or {})}
     total = 0.0
     for a, (p, _) in zip(actions, follow(pos, heading, actions)[1:]):
-        if a == "F":
-            total += t["F"]
-            if maze.kind(p) is TileType.BLUE:
-                total += config.BLUE_WAIT_S
-        elif a == "B":
-            total += t["B"]
+        if a in ("F", "B"):
+            total += t[a]
             if maze.kind(p) is TileType.BLUE:
                 total += config.BLUE_WAIT_S
         else:

@@ -101,6 +101,13 @@ class DifficultyTest(unittest.TestCase):
             return total / 25
         self.assertGreater(dead_ends(2), dead_ends(0))
 
+    def test_more_black_than_official_is_kept(self):
+        # Wer ausdrücklich mehr als 3 schwarze Kacheln will, bekommt sie auch in den schweren Stufen (vorher wurden bei
+        # „extrem“ aus 4 gewünschten 3)
+        for difficulty in (0, 1, 2):
+            data, _ = generate(9, 8, black=4, zones=0, seed=3, difficulty=difficulty)
+            self.assertEqual(data["params"]["black"], 4, difficulty)
+
     def test_black_tiles_stay_within_official_range(self):
         for seed in range(15):
             for difficulty in (1, 2):

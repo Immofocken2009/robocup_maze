@@ -390,7 +390,6 @@ class RealRobot(RobotInterface):
             self._check()
             herr = self._steer_heading()
             travelled = base + self._travelled(l0, r0)
-            l, r = self.encoders
             heading.track(travelled, self._eff(l0, r0))
 
             # Boden: schwarz/rot vor der Kachelmitte erkennen
@@ -431,7 +430,6 @@ class RealRobot(RobotInterface):
                     if grid is not None and not slipping:
                         slipping = self._front_slips(front_hist, travelled, cm)
                 else:
-                    l, r = self.encoders
                     heading.track(travelled, self._eff(l0, r0))
                     corr = steering.side(side, cm, travelled, self._eff(l0, r0), herr)
                     if steering.mode == "both":
@@ -446,6 +444,7 @@ class RealRobot(RobotInterface):
             touching = steering.sticking(travelled)
             if (touching or slipping) and tries < config.CONTACT_MAX_TRIES:
                 tries += 1
+                arrived = None                          # Messung der verworfenen Ankunft gilt nach dem Rückzug nicht mehr
                 self._float()
                 if touching:
                     name = "links" if touching == "left" else "rechts"
@@ -536,7 +535,6 @@ class RealRobot(RobotInterface):
                 self.trace("angekommen", gefahren=travelled, halt_bei=stop_at)
                 break
             speed = config.DRIVE_SPEED_DPS * self.speed_factor
-            l, r = self.encoders
             corr = steering.hold(travelled, self._eff(l0, r0), herr)
             self.trace("fahrt", gefahren=travelled, halt_bei=stop_at, rest=remaining, tempo=speed,
                        korrektur=corr, modus=steering.mode, links_dps=speed - corr,
@@ -551,7 +549,6 @@ class RealRobot(RobotInterface):
 
         self._float()
         self.corridor_cm = steering.corridor
-        l, r = self.encoders
         heading.track(base + self._travelled(l0, r0), self._eff(l0, r0))
         self.rear_free_cm = max(0.0, min(base + self._travelled(l0, r0), config.TILE_SIZE_CM))   # er kam von dort
         self.front_free_cm = None
@@ -861,9 +858,6 @@ class RealRobot(RobotInterface):
         self._powered = False
         self.motors.float()
 
-    def _float_state(self):
-        self._powered = False
-
     def _gyro_tick(self):
         """Gyro abfragen (bei jedem Schleifendurchlauf, FIFO höchstens ca. 2 s alt). Fällt es aus, fährt er wie ohne Gyro weiter."""
         if self.gyro is None:
@@ -1030,6 +1024,11 @@ class RealRobot(RobotInterface):
             self.trace("gyro_rest_encoder", rest=deg)
             if abs(deg) < 1.0:
                 return
+        elif snap and self.heading_ref is not None:
+            # Gyro gerade nicht brauchbar (z.B. eine Lesung ohne Antwort), die Sollrichtung ist aber schon gesetzt: sie dreht trotzdem mit.
+            # Sonst steht sie nach dieser 90°-Drehung um 90° falsch, sobald das Gyro wieder Werte liefert (Lenkung nach Gyro und das
+            # Geradedrehen am Kachelende zielen dann in die alte Richtung, bis zu GYRO_FIX_MAX_DEG je Kachel).
+            self.heading_ref += deg
         self._rotate_encoder(deg)
 
     def _rotate_gyro(self, target: float) -> bool:

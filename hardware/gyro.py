@@ -79,6 +79,13 @@ class GyroIntegrator:
         self.bias_valid = True
 
 
+def status_of(it: GyroIntegrator, fault: str, overflows: int, errors: int) -> dict:
+    """Anzeigewerte eines Gyros (Winkel, Drehrate, Nullpunkt, Zustand); gemeinsam für `Gyro` und das Gyro der Simulation."""
+    text = fault or it.fault or ("" if it.bias_valid else "Nullpunkt wird gemessen (Roboter ruhig halten)")
+    return {"angle": round(it.angle, 2), "rate": round(it.rate, 2), "bias": round(it.bias, 3), "ok": not text,
+            "text": text, "overflows": overflows, "errors": errors}
+
+
 class Gyro:
     """MPU-6050, Drehrate einer Achse per FIFO. Schnittstelle zum Fahrcode: `poll(powered)`, `restart()`, Anzeigewerte."""
 
@@ -175,10 +182,7 @@ class Gyro:
 
     def status(self) -> dict:
         """Für die Webseite: Winkel, Drehrate, Nullpunkt, Zustand."""
-        it = self.integrator
-        text = self.fault or it.fault or ("" if it.bias_valid else "Nullpunkt wird gemessen (Roboter ruhig halten)")
-        return {"angle": round(it.angle, 2), "rate": round(it.rate, 2), "bias": round(it.bias, 3), "ok": not text,
-                "text": text, "overflows": self.overflows, "errors": self.errors}
+        return status_of(self.integrator, self.fault, self.overflows, self.errors)
 
     def close(self):
         try:

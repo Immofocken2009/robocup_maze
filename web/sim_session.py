@@ -101,8 +101,9 @@ class SimSession:
         self.saved = saved
         self.notes = notes or []
         self.world = SimWorld.from_dict(data, name)
-        self.reachable = len(self.world.reachable_tiles())
-        self.floating = len(self.world.reachable_tiles() - self.world.linear_tiles())
+        reachable = self.world.reachable_tiles()
+        self.reachable = len(reachable)
+        self.floating = len(reachable - self.world.linear_tiles())
         self.send_all(self.world_msg())
         self._new_run()
 

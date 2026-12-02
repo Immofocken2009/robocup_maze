@@ -3,6 +3,7 @@
 Koordinaten (x, y): x nach Osten, y nach Norden. In der Roboterkarte ist der
 Start (0, 0) und der Roboter schaut am Start nach "Norden".
 """
+from collections.abc import Callable
 from enum import Enum, IntEnum
 
 import config
@@ -32,6 +33,27 @@ _DELTAS = {Dir.N: (0, 1), Dir.E: (1, 0), Dir.S: (0, -1), Dir.W: (-1, 0)}
 def step(pos: Pos, d: Dir) -> Pos:
     dx, dy = _DELTAS[d]
     return (pos[0] + dx, pos[1] + dy)
+
+
+def wall_follow_tiles(start: Pos, blocked: Callable[[Pos, Dir], bool]) -> set[Pos]:
+    """Kacheln, die man vom Start aus mit Links- oder Rechtsfolgen erreicht (Regel 3.3.1), aus jeder der vier Startrichtungen.
+    blocked(p, d): zwischen p und dem Nachbarn in Richtung d ist kein Durchkommen (Wand, schwarze Kachel). Gemeinsam für die
+    Roboterkarte (`MazeMap.linear_tiles`) und das echte Labyrinth der Simulation (`SimWorld.linear_tiles`)."""
+    result: set[Pos] = set()
+    for first, second in ((Dir.left, Dir.right), (Dir.right, Dir.left)):
+        for start_dir in Dir:
+            pos, d = start, start_dir
+            seen = set()
+            while (pos, d) not in seen:
+                seen.add((pos, d))
+                result.add(pos)
+                for nd in (first(d), d, second(d), d.back()):
+                    if not blocked(pos, nd):
+                        pos, d = step(pos, nd), nd
+                        break
+                else:
+                    break   # rundum zu
+    return result
 
 
 class TileType(Enum):
@@ -146,21 +168,7 @@ class MazeMap:
         def blocked(p: Pos, d: Dir) -> bool:
             return self.wall(p, d) is not False or self.kind(step(p, d)) is TileType.BLACK
 
-        result: set[Pos] = set()
-        for first, second in ((Dir.left, Dir.right), (Dir.right, Dir.left)):
-            for start_dir in Dir:
-                pos, d = start, start_dir
-                seen = set()
-                while (pos, d) not in seen:
-                    seen.add((pos, d))
-                    result.add(pos)
-                    for nd in (first(d), d, second(d), d.back()):
-                        if not blocked(pos, nd):
-                            pos, d = step(pos, nd), nd
-                            break
-                    else:
-                        break
-        return result
+        return wall_follow_tiles(start, blocked)
 
     def floating_tiles(self, start: Pos = (0, 0)) -> set[Pos]:
         """Besuchte Kacheln, die nicht linear sind: Opfer dort zählen dreifach (15/30 statt 5/10). Nur sicher, wenn alle vier

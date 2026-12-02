@@ -18,7 +18,7 @@ from collections.abc import Callable
 
 import config
 from hardware.color_sensor import COLOR_TO_TILE, ColorSensor, build_calibration, features
-from hardware.gyro import GyroIntegrator
+from hardware.gyro import GyroIntegrator, status_of
 from hardware.robot import RealRobot
 from hardware.ultrasonic import SIDES, Ultrasonic
 from navigation.maze_map import Dir, Pos, TileType
@@ -494,10 +494,7 @@ class SimGyro:
         return h[-1][1]
 
     def status(self) -> dict:
-        it = self.integrator
-        text = self.fault or it.fault or ("" if it.bias_valid else "Nullpunkt wird gemessen (Roboter ruhig halten)")
-        return {"angle": round(it.angle, 2), "rate": round(it.rate, 2), "bias": round(it.bias, 3), "ok": not text,
-                "text": text, "overflows": self.overflows, "errors": self.errors}
+        return status_of(self.integrator, self.fault, self.overflows, self.errors)
 
     def close(self):
         pass

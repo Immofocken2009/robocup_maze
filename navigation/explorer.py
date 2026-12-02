@@ -103,14 +103,11 @@ class Explorer:
             self.mode = "Exit-Signal"
             self._log(f"Am Start, blinke {config.EXIT_SIGNAL_S:g} s")
             self.robot.signal_exit()
+            aborted = self.stop_reason and self.stop_reason != "Zeit knapp"      # „Zeit knapp“ zählt nicht als Abbruch
+            self.mode = f"abgebrochen: {self.stop_reason}" if aborted else "fertig"
         else:
             self._log("Start nicht erreicht")
-        if self.pos != START:
             self.mode = "abgebrochen: Start nicht erreicht" + (f" ({self.stop_reason})" if self.stop_reason else "")
-        elif self.stop_reason and self.stop_reason != "Zeit knapp":
-            self.mode = f"abgebrochen: {self.stop_reason}"
-        else:
-            self.mode = "fertig"
         self.on_update()
 
     def _sense_start(self):
@@ -156,16 +153,13 @@ class Explorer:
             action = actions[i]
             self.planned = _tiles_ahead(states[i:])
             self.on_update()
-            if action == "L":
+            if action in ("L", "R"):
+                left = action == "L"
                 t0 = self.robot.time()
-                self.robot.turn_left()
+                turn = self.robot.turn_left if left else self.robot.turn_right
+                turn()
                 self._measured("T", t0)
-                self.heading = self.heading.left()
-            elif action == "R":
-                t0 = self.robot.time()
-                self.robot.turn_right()
-                self._measured("T", t0)
-                self.heading = self.heading.right()
+                self.heading = self.heading.left() if left else self.heading.right()
             elif not self._forward(backward=action == "B"):
                 break
             i += 1

@@ -199,7 +199,6 @@ class Steering:
         self.corr_at = travelled
         return self.corr
 
-
     def values(self) -> dict:
         """Alle Werte der Lenkung (für die Aufzeichnung)."""
         pd = self.mode not in (None, "encoder")
@@ -253,11 +252,9 @@ class HeadingEstimate:
         if len(self.samples) < config.HEADING_MIN_SAMPLES:
             return None
         s = [p[0] for p in self.samples]
-        y = [p[1] for p in self.samples]
         if max(s) - min(s) < config.HEADING_MIN_SPAN_CM:
             return None
-        ms, my = sum(s) / len(s), sum(y) / len(y)
-        slope = self.direction * sum((a - ms) * (b - my) for a, b in zip(s, y)) / sum((a - ms) ** 2 for a in s)
+        slope = self.direction * fit_slope(self.samples)
         return math.degrees(math.asin(_clamp(slope, 1.0)) + self.angle)
 
 

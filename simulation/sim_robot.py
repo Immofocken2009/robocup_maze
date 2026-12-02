@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import config
-from navigation.maze_map import Dir, MazeMap, Pos, TileType, step
+from navigation.maze_map import Dir, MazeMap, Pos, TileType, step, wall_follow_tiles
 from navigation.robot_interface import MoveResult, MoveStatus, RobotInterface
 
 MAZES_DIR = Path(__file__).resolve().parent / "mazes"
@@ -117,21 +117,7 @@ class SimWorld:
         def blocked(p: Pos, d: Dir) -> bool:
             return self.wall(p, d) or self.tiles[step(p, d)] is TileType.BLACK
 
-        result = set()
-        for first, second in ((Dir.left, Dir.right), (Dir.right, Dir.left)):
-            for start_dir in Dir:
-                pos, d = self.start, start_dir
-                seen = set()
-                while (pos, d) not in seen:
-                    seen.add((pos, d))
-                    result.add(pos)
-                    for nd in (first(d), d, second(d), d.back()):
-                        if not blocked(pos, nd):
-                            pos, d = step(pos, nd), nd
-                            break
-                    else:
-                        break   # rundum zu
-        return result
+        return wall_follow_tiles(self.start, blocked)
 
 
 class SimStopped(Exception):

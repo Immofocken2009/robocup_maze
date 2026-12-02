@@ -77,8 +77,8 @@ def generate(width: int, height: int, black: int = 2, blue: int = 2, silver: int
     difficulty = max(0, min(2, int(difficulty)))
     knobs = DIFFICULTY[difficulty]
     if difficulty:
-        black = black + knobs["black_extra"] if black < 3 else black       # schwerer: mehr Löcher, aber nicht über die 3 der offiziellen Felder hinaus
-        black = min(black, 3) if black - knobs["black_extra"] < 3 else black
+        if black < 3:                       # schwerer: mehr Löcher, aber nicht über die 3 der offiziellen Felder hinaus (mehr gewünscht: bleibt)
+            black = min(black + knobs["black_extra"], 3)
         zones = max(zones, knobs["min_zones"])
     rng = random.Random(seed)
     grid = _Grid(width, height)

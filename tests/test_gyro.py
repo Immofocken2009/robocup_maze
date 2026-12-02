@@ -224,6 +224,19 @@ class RobotGyroTest(unittest.TestCase):
         self.assertAlmostEqual(gyro.angle, 90.0, delta=8.0)   # Rest nach Encoder (der Fake zählt auch ohne Messwert weiter)
         self.assertFalse(robot._powered)
 
+    def test_snap_turn_without_gyro_value_still_turns_heading_ref(self):
+        robot, gyro = make_robot()
+        robot._rotate(90, snap=True)
+        self.assertEqual(robot.heading_ref, 90.0)
+        gyro.fail_at = 0.0                              # Gyro liefert gerade nichts (z.B. eine Lesung ohne Antwort)
+        robot._gyro_tick()
+        self.assertIsNone(robot.yaw)
+        robot._rotate(90, snap=True)                    # nach Encoder, die Sollrichtung dreht trotzdem mit
+        self.assertEqual(robot.heading_ref, 180.0)
+        gyro.fail_at = None                             # Gyro wieder da: Sollrichtung passt zur wirklichen Richtung
+        robot._gyro_tick()
+        self.assertLessEqual(abs(robot._heading_err()), 5.0)
+
     def test_no_gyro_value_at_start_uses_encoder(self):
         body = Body(wall_cm=None)
         motors = FakeMotors(body)
