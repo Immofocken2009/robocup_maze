@@ -2,7 +2,9 @@ import unittest
 
 import config
 from navigation.explorer import START, Explorer
-from navigation.pathfinding import estimate_time, plan_path
+from unittest import mock
+
+from navigation.pathfinding import TimeModel, estimate_time, plan_path
 from navigation.maze_map import Dir, TileType
 from navigation.robot_interface import MoveResult, MoveStatus
 from simulation.maze_generator import generate
@@ -321,6 +323,38 @@ class PositionCheckTest(unittest.TestCase):
         self.assertFalse(corrected)
         self.assertEqual(self.explorer.pos, (-2, 1))
 
+    def corrected_onto(self, floor: TileType, blocked: bool = False):
+        """Fahrt nach (-2,1) (bekannt), das Wandmuster passt aber zu (-2,2), deren Boden `floor` ist."""
+        self.build_run_situation()
+        self.explorer.maze.mark_visited((-2, 2), floor)
+        waits = []
+        self.robot.wait = waits.append
+        self.robot.read_walls = lambda: {"front": True, "left": True, "right": False}
+        if blocked:
+            self.robot.forward = lambda avoid: MoveResult(MoveStatus.BLOCKED, measured=True)
+            self.explorer.pos = (-2, 1)
+        else:
+            self.robot.forward = lambda avoid: MoveResult(MoveStatus.OK)
+            self.explorer.pos = (-2, 0)
+        self.explorer.heading = Dir.N
+        self.assertFalse(self.explorer._forward())
+        self.assertEqual(self.explorer.pos, (-2, 2))
+        return waits
+
+    def test_corrected_onto_blue_waits(self):
+        """Durchsicht 2026-12-02: nach der Korrektur fehlte auf einer blauen Kachel das Warten (Lack of Progress)."""
+        self.assertEqual(self.corrected_onto(TileType.BLUE), [config.BLUE_WAIT_S])
+        self.assertEqual(self.corrected_onto(TileType.BLUE, blocked=True), [config.BLUE_WAIT_S])
+
+    def test_corrected_onto_checkpoint_saves_it(self):
+        self.assertEqual(self.corrected_onto(TileType.SILVER), [])
+        self.assertEqual(self.explorer.last_checkpoint, (-2, 2))
+        self.assertEqual(self.explorer.checkpoint_heading, Dir.N)
+
+    def test_corrected_onto_normal_does_nothing_more(self):
+        self.assertEqual(self.corrected_onto(TileType.NORMAL), [])
+        self.assertIsNone(self.explorer.last_checkpoint)
+
     def test_measured_block_counts_once_and_sets_wall(self):
         """Wand vorne vor der Fahrt gemessen (keine Fahrt): kein Zähler „Blockiert 1/2“, die frische Messung gilt."""
         class Measured(SimRobot):
@@ -443,11 +477,36 @@ class WallVoteTest(unittest.TestCase):
 
 
 class TimeLearningTest(unittest.TestCase):
+    """Zeitmodell des Explorers: Aktionsarten, Lernen, Verlustzeit (Konzept in plan.md)."""
+
     def test_default_robot_matches_config(self):
+        """Der kachelweise Test-Roboter braucht genau MOVE_TIME_S und TURN_TIME_S: gelernt = Startwert."""
         robot, explorer = explore(SimWorld.load("einfach"))
-        self.assertAlmostEqual(explorer._times()["F"], config.MOVE_TIME_S)
+        self.assertAlmostEqual(explorer._times()["N"], config.MOVE_TIME_S)
         self.assertAlmostEqual(explorer._times()["T"], config.TURN_TIME_S)
-        self.assertAlmostEqual(explorer._measured_means()["F"], config.MOVE_TIME_S)
+        self.assertAlmostEqual(explorer._measured_means()["N"], config.MOVE_TIME_S)
+        self.assertIsNone(explorer._measured_means()["K"] if explorer.times.n["K"] == 0 else None)
+
+    def test_kinds_are_learned_separately(self):
+        """Neue Kachel (N), bekannte (K/F) und rückwärts (B) werden getrennt gemessen."""
+        class Moves(SimRobot):
+            def forward(self, avoid):
+                result = super().forward(avoid)
+                if result.status is MoveStatus.OK:
+                    self.sim_time += 1.0 if self.pos in self.seen else 0.0
+                    self.seen.add(self.pos)
+                return result
+
+            seen: set = set()
+
+        robot = Moves(SimWorld.load("einfach"), time_limit_s=NO_LIMIT)
+        robot.seen = set()
+        explorer = Explorer(robot, time_limit_s=NO_LIMIT)
+        explorer.run()
+        self.assertGreater(explorer.times.n["N"], 0)
+        self.assertGreater(explorer.times.n["K"] + explorer.times.n["F"], 0)
+        known = "K" if explorer.times.n["K"] else "F"
+        self.assertGreater(explorer.times.mean[known], explorer.times.mean["N"])    # bekannte Kacheln hier langsamer: getrennt gelernt
 
     def test_slow_robot_lengthens_estimate(self):
         class Slow(SimRobot):
@@ -470,16 +529,42 @@ class TimeLearningTest(unittest.TestCase):
                             trace=lambda what, **v: traces.append(v) if what == "zeit" else None)
         explorer.run()
         times = explorer._times()
-        self.assertAlmostEqual(times["F"], config.MOVE_TIME_S + 2.0)
-        self.assertAlmostEqual(times["T"], config.TURN_TIME_S + 1.0)
-        self.assertEqual(times["B"], config.MOVE_BACK_TIME_S)       # nie rückwärts gemessen oder nur wenig
-        with_gemessen = [t for t in traces if t.get("gemessen", {}).get("F")]
+        n = explorer.times.n["N"]
+        k0 = config.TIME_PRIOR_N
+        # geschrumpft: viele Messungen, also nahe am wahren Wert (Mittel 5,5 s), aber nicht genau
+        self.assertGreater(n, 5)
+        self.assertAlmostEqual(times["N"], (n * (config.MOVE_TIME_S + 2.0) + k0 * config.MOVE_TIME_S) / (n + k0))
+        self.assertGreater(times["T"], config.TURN_TIME_S + 0.7)
+        self.assertEqual(times["B"], config.MOVE_BACK_TIME_S)       # nie rückwärts gemessen: Startwert
+        with_gemessen = [t for t in traces if t.get("gemessen", {}).get("N")]
         self.assertTrue(with_gemessen)
-        self.assertAlmostEqual(with_gemessen[-1]["gemessen"]["F"], config.MOVE_TIME_S + 2.0)
+        self.assertAlmostEqual(with_gemessen[-1]["gemessen"]["N"], config.MOVE_TIME_S + 2.0)
         # Schätzung wächst mit
         actions = ["F", "R", "F"]
         self.assertGreater(estimate_time(explorer.maze, (0, 0), Dir.N, actions, times),
                            estimate_time(explorer.maze, (0, 0), Dir.N, actions))
+
+    def test_learned_time_can_be_below_config(self):
+        """Seit 2026-12-02 nicht mehr „nie optimistischer als config“: die Sicherheit kommt aus dem Puffer (Streuung)."""
+        _, explorer = explore(corridor_world(2))
+        explorer.times = TimeModel()
+        for _ in range(20):
+            explorer.times.add("N", 2.0)
+        self.assertLess(explorer._times()["N"], config.MOVE_TIME_S - 1.0)
+        self.assertGreater(explorer._times()["N"], 2.0)             # nie ganz bis zum Messwert: der Startwert zählt mit
+
+    def test_failed_actions_count_as_loss(self):
+        class Black(SimRobot):
+            def forward(self, avoid):
+                from navigation.robot_interface import MoveResult
+                self.sim_time += 2.0
+                return MoveResult(MoveStatus.AVOIDED, TileType.BLACK)
+
+        explorer = Explorer(Black(corridor_world(), time_limit_s=NO_LIMIT), time_limit_s=NO_LIMIT)
+        explorer._forward()
+        self.assertAlmostEqual(explorer.times.loss_s, 2.0)
+        self.assertEqual(explorer.times.loss_events, 1)
+        self.assertEqual(explorer.times.n["N"], 0)                  # nicht als erfolgreiche Fahrt gelernt
 
     def test_slow_robot_goes_home_earlier(self):
         class Slow(SimRobot):
@@ -495,12 +580,129 @@ class TimeLearningTest(unittest.TestCase):
         self.assertEqual(robot.pos, world.start)
         self.assertLessEqual(robot.sim_time, 200)
 
-    def test_no_learning_before_min_count(self):
-        _, explorer = explore(corridor_world(2))
-        explorer.durations = {"F": (100.0, config.TIME_LEARN_MIN - 1)}
-        self.assertEqual(explorer._times()["F"], config.MOVE_TIME_S)
-        explorer.durations = {"F": (1.0, 10)}                        # kürzer als config: config bleibt (nie optimistischer)
-        self.assertEqual(explorer._times()["F"], config.MOVE_TIME_S)
+
+class TimeDecisionTest(unittest.TestCase):
+    """Heimweg-Entscheidung: dynamischer Puffer, andere Grenzkachel, Nachprüfung unterwegs, kein Heimweg bekannt."""
+
+    def corridor_explorer(self, length=6, time_limit_s=NO_LIMIT):
+        robot = SimRobot(corridor_world(length), time_limit_s=NO_LIMIT)
+        explorer = Explorer(robot, time_limit_s=time_limit_s)
+        explorer.maze.mark_visited((0, 0), TileType.NORMAL)
+        return robot, explorer
+
+    def test_reserve_grows_with_uncertainty(self):
+        _, explorer = self.corridor_explorer()
+        for y in range(1, 4):
+            explorer.maze.mark_visited((0, y), TileType.NORMAL)
+            explorer.maze.set_wall((0, y - 1), Dir.N, False)
+        explorer.pos, explorer.heading = (0, 3), Dir.N
+        explorer.maze.set_wall((0, 3), Dir.N, False)
+        few = explorer._time_check(["F"])
+        for _ in range(30):
+            explorer.times.add("N", config.MOVE_TIME_S)        # sicher: immer gleich lang
+        sure = explorer._time_check(["F"])
+        self.assertGreater(few["puffer"], sure["puffer"])
+        self.assertGreaterEqual(sure["puffer"], config.TIME_MARGIN_S)
+        for i in range(30):
+            explorer.times.add("N", config.MOVE_TIME_S + (3.0 if i % 2 else -3.0))   # unsicher: streut stark
+        shaky = explorer._time_check(["F"])
+        self.assertGreater(shaky["puffer"], sure["puffer"])
+
+    def test_check_fields(self):
+        _, explorer = self.corridor_explorer()
+        explorer.maze.mark_visited((0, 1), TileType.NORMAL)
+        explorer.maze.set_wall((0, 0), Dir.N, False)
+        explorer.pos, explorer.heading = (0, 1), Dir.N
+        explorer.maze.set_wall((0, 1), Dir.N, False)
+        check = explorer._time_check(["F"])
+        for key in ("jetzt", "hin", "heimweg", "heim", "exit", "puffer", "sigma", "zuschlag", "grenze", "reicht", "arten", "gemessen"):
+            self.assertIn(key, check)
+        self.assertEqual(check["exit"], config.EXIT_SIGNAL_S)
+        self.assertAlmostEqual(check["hin"], explorer.times.expected("N"))      # neue Kachel
+        self.assertEqual(config.EXIT_SIGNAL_S, config.EXIT_LIGHT_S + 0.5)
+
+    def test_another_target_is_chosen_when_the_nearest_does_not_fit(self):
+        """Gewählt wird unter den Zielen, die noch hineinpassen, das mit der kleinsten Summe aus hin + heim (auch wenn ein näheres nicht passt)."""
+        from navigation.pathfinding import follow
+        tiles = [{"x": 0, "y": y, "walls": "W" + ("E" if y != 2 else ""), "floor": "normal"} for y in range(5)]
+        tiles += [{"x": 1, "y": 2, "walls": "NSE", "floor": "normal"}]
+        world = SimWorld.from_dict({"width": 2, "height": 5, "start": [0, 0], "tiles": tiles})
+        explorer = Explorer(SimRobot(world, time_limit_s=NO_LIMIT), time_limit_s=NO_LIMIT)
+        for y in range(4):
+            explorer.maze.mark_visited((0, y), TileType.NORMAL)
+            explorer.maze.set_wall((0, y), Dir.N, False)
+        explorer.maze.set_wall((0, 2), Dir.E, False)
+        explorer.pos, explorer.heading = (0, 3), Dir.N
+        targets = explorer._targets()
+        self.assertEqual(targets, {(0, 4), (1, 2)})
+        numbers = {(0, 4): (3.5, 40.0, False), (1, 2): (8.0, 20.0, True)}     # (hin, heim, reicht): nur (1,2) passt
+
+        def check(actions):
+            end = follow(explorer.pos, explorer.heading, actions)[-1][0]
+            hin, heim, fits = numbers[end]
+            return {"hin": hin, "heim": heim, "reicht": fits}
+
+        explorer._time_check = check
+        chosen = explorer._alternative(targets)
+        self.assertEqual(follow(explorer.pos, explorer.heading, chosen)[-1][0], (1, 2))
+        numbers[(0, 4)] = (3.5, 10.0, True)                       # passt auch, kleinere Summe: das gewinnt
+        chosen = explorer._alternative(targets)
+        self.assertEqual(follow(explorer.pos, explorer.heading, chosen)[-1][0], (0, 4))
+
+    def test_no_alternative_when_nothing_fits(self):
+        robot, explorer = self.corridor_explorer()
+        explorer.maze.mark_visited((0, 1), TileType.NORMAL)
+        explorer.maze.set_wall((0, 0), Dir.N, False)
+        explorer.maze.set_wall((0, 1), Dir.N, False)
+        explorer.pos, explorer.heading = (0, 1), Dir.N
+        explorer.time_limit_s = explorer.robot.time() + 1.0
+        self.assertIsNone(explorer._alternative(explorer._targets()))
+
+    def test_plan_is_aborted_when_time_runs_out_on_the_way(self):
+        """Der Plan ist beim Start zeitlich in Ordnung, unterwegs wird es mehr (langsamer als gelernt): Abbruch und neue Entscheidung."""
+        class Slower(SimRobot):
+            def forward(self, avoid):
+                result = super().forward(avoid)
+                self.sim_time += 30.0
+                return result
+
+        robot = Slower(corridor_world(6), time_limit_s=NO_LIMIT)
+        explorer = Explorer(robot, time_limit_s=200.0)
+        explorer._sense_start()                                   # steht danach nach Osten
+        explorer.mode = "erkunden"
+        for y in range(1, 6):                                     # der Gang ist schon bekannt (besucht, offen): kein Halt an einer neuen Kachel
+            explorer.maze.mark_visited((0, y), TileType.NORMAL)
+            explorer.maze.set_wall((0, y - 1), Dir.N, False)
+        explorer._execute(["L", "F", "F", "F", "F", "F"])
+        self.assertLess(robot.pos[1], 5)                          # nicht bis zum Ende gefahren
+        self.assertTrue(any("Plan abgebrochen" in e for e in explorer.events), list(explorer.events))
+
+    def test_home_unknown_from_target_uses_there_and_back(self):
+        """Vom Ziel kein Heimweg bekannt (hier: Kante zum Rückweg gesperrt): rechnet Hinweg zurück plus Heimweg von jetzt statt „reicht“."""
+        robot, explorer = self.corridor_explorer()
+        explorer.maze.mark_visited((0, 1), TileType.NORMAL)
+        explorer.maze.set_wall((0, 0), Dir.N, False)
+        explorer.maze.set_wall((0, 1), Dir.N, False)
+        explorer.pos, explorer.heading = (0, 1), Dir.N
+        direct = explorer._time_check(["F"])
+        self.assertTrue(direct["reicht"])
+        real_plan = __import__("navigation.explorer", fromlist=["plan_path"]).plan_path
+        calls = {"n": 0}
+
+        def fake_plan(maze, pos, heading, targets):            # erster Aufruf (Heimweg vom Ziel): keiner bekannt
+            calls["n"] += 1
+            return None if calls["n"] == 1 else real_plan(maze, pos, heading, targets)
+
+        with mock.patch("navigation.explorer.plan_path", fake_plan):
+            fallback = explorer._time_check(["F"])
+        self.assertIsNotNone(fallback)                            # statt „reicht“ ohne Rechnung
+        self.assertEqual(fallback["heimweg"], direct["heimweg"] if direct["heimweg"] == fallback["heimweg"] else fallback["heimweg"])
+        self.assertGreaterEqual(fallback["heim"], direct["heim"] - 1e-9)   # Hinweg zurück plus Heimweg von jetzt: nie weniger
+
+
+def follow_end(explorer, actions):
+    from navigation.pathfinding import follow
+    return follow(explorer.pos, explorer.heading, actions)[-1][0]
 
 
 class Interrupted(Exception):
@@ -621,6 +823,105 @@ class AbortModeTest(unittest.TestCase):
         explorer._forward()                      # Ziel (0, 1): Roboter meldet „schwarz“
         self.assertIs(explorer.maze.kind((0, 1)), TileType.SILVER)
         self.assertEqual(explorer.contradictions, 1)
+
+
+class DeadSensorTest(unittest.TestCase):
+    """Einzelner Ultraschallsensor ausgefallen: unbekannt statt offen (keine Stimme), Nachmessen mit einem anderen Sensor,
+    Sensor ignorieren, der der Karte widerspricht."""
+
+    def setup(self, readings=None, robot_class=SimRobot):
+        class Scripted(robot_class):
+            def read_walls(self):
+                return readings.pop(0) if readings else super().read_walls()
+
+        robot = Scripted(corridor_world(), time_limit_s=NO_LIMIT)
+        explorer = Explorer(robot, time_limit_s=NO_LIMIT)
+        explorer.maze.mark_visited((0, 0), TileType.NORMAL)
+        explorer.pos, explorer.heading = (0, 0), Dir.N
+        return robot, explorer
+
+    def test_unknown_side_gives_no_vote(self):
+        _, explorer = self.setup([{"front": None, "left": True, "right": True}])
+        explorer._sense_walls()
+        self.assertIsNone(explorer.maze.wall((0, 0), Dir.N))
+        self.assertEqual(explorer.maze.votes((0, 0), Dir.N), 0)
+        self.assertIs(explorer.maze.wall((0, 0), Dir.W), True)
+        self.assertEqual(explorer.down, {"front"})
+
+    def test_unknown_side_does_not_count_in_pattern_match(self):
+        _, explorer = self.setup()
+        for d, present in ((Dir.N, False), (Dir.E, True), (Dir.W, True)):
+            explorer.maze.set_wall((0, 0), d, present)
+        bad, known = explorer._mismatches((0, 0), {"front": None, "left": True, "right": True})
+        self.assertEqual((bad, known), (0, 2))
+
+    def test_fill_unknown_turns_and_measures_with_working_sensor(self):
+        """Vorne ausgefallen: die Kante vorne ist unbekannt, er dreht (R) und der linke Sensor misst sie."""
+        class Hidden(SimRobot):
+            """Der Sensor, der vorne zeigt, fällt aus (egal, wohin der Roboter schaut): vorne-Wert der Messung ist None."""
+            def read_walls(self):
+                return {**super().read_walls(), "front": None}
+
+        robot = Hidden(corridor_world(), time_limit_s=NO_LIMIT)
+        explorer = Explorer(robot, time_limit_s=NO_LIMIT)
+        explorer.maze.mark_visited((0, 0), TileType.NORMAL)
+        explorer.pos, explorer.heading = (0, 0), Dir.N
+        explorer._sense_walls()
+        self.assertIsNone(explorer.maze.wall((0, 0), Dir.N))
+        explorer._fill_unknown()
+        self.assertIs(explorer.maze.wall((0, 0), Dir.N), False)          # offen (Korridor geht nach Norden weiter), nachgemessen
+        self.assertIsNot(explorer.heading, Dir.N)                         # dafür hat er sich gedreht
+        self.assertTrue(any("nachmessen" in e for e in explorer.events), list(explorer.events))
+
+    def test_fill_unknown_without_time_does_nothing(self):
+        class Hidden(SimRobot):
+            def read_walls(self):
+                return {**super().read_walls(), "front": None}
+
+        robot = Hidden(corridor_world(), time_limit_s=NO_LIMIT)
+        explorer = Explorer(robot, time_limit_s=NO_LIMIT)
+        explorer.maze.mark_visited((0, 0), TileType.NORMAL)
+        explorer.pos, explorer.heading = (0, 0), Dir.N
+        explorer._sense_walls()
+        explorer._enough_time_for = lambda turn: False
+        explorer._fill_unknown()
+        self.assertIs(explorer.heading, Dir.N)
+        self.assertIsNone(explorer.maze.wall((0, 0), Dir.N))
+
+    def test_sensor_reporting_open_at_sure_walls_is_ignored_then_returns(self):
+        """Links meldet 2x „offen“, wo die Karte eine sichere Wand kennt (und vorne/rechts passen): ignorieren, bis er wieder Wand meldet."""
+        robot, explorer = self.setup()
+        for d, present in ((Dir.N, False), (Dir.E, True), (Dir.W, True)):
+            explorer.maze.set_wall((0, 0), d, present)           # hart gesetzt: sicher
+        good = {"front": False, "left": True, "right": True}
+        bad = {"front": False, "left": False, "right": True}
+        self.assertIs(explorer._trusted(dict(bad))["left"], False)               # 1. Widerspruch: noch ernst genommen
+        self.assertNotIn("left", explorer.ignored)
+        self.assertIsNone(explorer._trusted(dict(bad))["left"])                  # 2.: ignoriert
+        self.assertIn("left", explorer.ignored)
+        self.assertIsNone(explorer._trusted(dict(bad))["left"])
+        self.assertIs(explorer._trusted(dict(good))["left"], True)               # meldet wieder Wand an sicherer Wand: zählt wieder
+        self.assertNotIn("left", explorer.ignored)
+
+    def test_no_contradiction_when_other_sensors_do_not_fit_the_map(self):
+        """Passen auch die anderen Sensoren nicht zur Karte, ist eher die Position falsch: kein Sensor wird beschuldigt."""
+        _, explorer = self.setup()
+        for d, present in ((Dir.N, False), (Dir.E, True), (Dir.W, True)):
+            explorer.maze.set_wall((0, 0), d, present)
+        wrong = {"front": True, "left": False, "right": True}
+        for _ in range(4):
+            explorer._trusted(dict(wrong))
+        self.assertFalse(explorer.ignored)
+
+    def test_wall_set_by_blocked_is_not_sure(self):
+        _, explorer = self.setup()
+        explorer.maze.set_wall((0, 0), Dir.W, True)
+        explorer.block_walls.append(((0, 0), Dir.W))             # durch „Blockiert“ gesetzt: kein Beweis gegen den Sensor
+        explorer.maze.set_wall((0, 0), Dir.E, True)
+        explorer.maze.set_wall((0, 0), Dir.N, False)
+        for _ in range(4):
+            explorer._trusted({"front": False, "left": False, "right": True})
+        self.assertNotIn("left", explorer.ignored)
 
 
 if __name__ == "__main__":

@@ -7,32 +7,59 @@ der Startkachel. Die Zeit läuft im Nachbau SPEEDUP-mal so schnell, damit die Te
 import json
 import math
 import tempfile
-import time
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import config
 from hardware.color_sensor import classify
-from hardware.robot import (HeadingEstimate, LackOfProgress, RealRobot, RunStopped, SensorsBlind, arrival_fix, arrival_target,
+from hardware.drive_math import EchoWatch
+from hardware.robot import (HeadingEstimate, LackOfProgress, RunStopped, arrival_fix, arrival_target,
                             stop_distance, stop_median)
 from navigation.maze_map import TileType
 from navigation.robot_interface import MoveStatus
 from tools.test_motors import angle_from_offset, new_trim
-from tests.fakes import SPEEDUP, TILE, FACE, Body, FakeMotors, FakeUltrasonic, FakeColor, make_robot, BlindUltrasonic
+from tests.fakes import (SPEEDUP, TILE, FACE, Body, FakeMotors, FakeUltrasonic, FakeColor, make_robot, BlindUltrasonic,
+                         robot_for)
 
 
 class SensorsBlindTest(unittest.TestCase):
     def make(self, ultrasonic=BlindUltrasonic):
         body = Body(wall_cm=None)
-        return RealRobot(FakeMotors(body), ultrasonic(body), FakeColor(body))
+        return robot_for(FakeMotors(body), ultrasonic(body), FakeColor(body))
 
-    def test_stops_after_repeated_blind_measurements(self):
+    def test_waits_after_repeated_blind_measurements_until_echo(self):
+        """Seit 2026-12-02: kein Abbruch des Laufs mehr, er steht und misst neu, bis ein Sensor wieder antwortet."""
         robot = self.make()
         robot.start_clock()
-        robot.read_walls()                  # einmal ganz ohne Echo: noch kein Abbruch, aber Warnung
+        robot.read_walls()                  # einmal ganz ohne Echo: noch kein Warten, aber Warnung
         self.assertTrue(robot.us_blind())
-        with self.assertRaises(SensorsBlind):
+        seen = []
+        robot.trace = lambda what, **v: seen.append(what)
+        calls = {"n": 0}
+        blind_measure = robot.us.measure
+
+        def measure(side):                  # nach ein paar Versuchen kommt wieder ein Echo
+            calls["n"] += 1
+            if calls["n"] > 9:
+                robot.us.last[side] = 12.0
+                return 12.0
+            return blind_measure(side)
+
+        robot.us.measure = measure
+        walls = robot.read_walls()
+        self.assertIn("ultraschall_blind", seen)
+        self.assertIn("ultraschall_zurück", seen)
+        self.assertEqual(robot.blind_streak, 0)
+        self.assertTrue(all(walls.values()))
+
+    def test_blind_wait_ends_with_buttons(self):
+        robot = self.make()
+        robot.start_clock()
+        robot.read_walls()
+        robot.clock.at(0.3, lambda: robot.interrupt("stop"))
+        with self.assertRaises(RunStopped):
             robot.read_walls()
 
     def test_one_sensor_with_echo_is_fine(self):
@@ -78,13 +105,184 @@ class SensorsBlindTest(unittest.TestCase):
             threading.Timer(0.1, program.presses.put, ["stop"]).start()
             self.assertFalse(program.double_press())                 # anderer Taster zählt nicht
 
-    def test_competition_stops_with_message(self):
+    def test_competition_waits_instead_of_stopping(self):
+        """Seit 2026-12-02 beendet „alle Sensoren blind“ den Lauf nicht mehr: er steht und wartet (hier bis zum Zeitende)."""
         from main import competition
         from navigation.explorer import Explorer
         robot = self.make()
         explorer = Explorer(robot)
-        self.assertFalse(competition(robot, explorer, lambda: "stop"))
-        self.assertIn("Ultraschall", explorer.mode)
+        with mock.patch.object(config, "TIME_LIMIT_S", config.CALIBRATION_TIME_S + 1.0):
+            self.assertFalse(competition(robot, explorer, lambda: "stop"))
+        self.assertEqual(explorer.mode, "Zeit abgelaufen")
+        self.assertEqual(robot.action, "Ultraschall ausgefallen")
+
+
+class EchoWatchTest(unittest.TestCase):
+    """Einzelner Ultraschallsensor ausgefallen: lange kein Echo (EchoWatch) -> seine Seite ist unbekannt (None), nicht „offen“."""
+
+    def silent(self, watch, side="left", n=config.US_SILENT_MIN, moves=config.US_SILENT_MOVES, turns=config.US_SILENT_TURNS):
+        for _ in range(moves):
+            watch.moved()
+        for _ in range(turns):
+            watch.turned()
+        return [watch.sample(side, None) for _ in range(n)]
+
+    def test_failed_only_after_enough_silence_in_all_three_counts(self):
+        for kwargs in ({"n": config.US_SILENT_MIN - 1}, {"moves": config.US_SILENT_MOVES - 1}, {"turns": config.US_SILENT_TURNS - 1}):
+            with self.subTest(**kwargs):
+                watch = EchoWatch()
+                self.silent(watch, **kwargs)
+                self.assertFalse(watch.failed["left"])
+        watch = EchoWatch()
+        results = self.silent(watch)
+        self.assertTrue(watch.failed["left"])
+        self.assertEqual(results.count("aus"), 1)               # nur einmal gemeldet
+        self.assertEqual(results[-1], "aus")
+        self.assertFalse(watch.failed["right"])                 # die anderen Sensoren bleiben unberührt
+
+    def test_echo_resets_silence(self):
+        watch = EchoWatch()
+        self.silent(watch, n=config.US_SILENT_MIN - 1)
+        watch.sample("left", 12.0)                              # ein Echo: Zählung beginnt neu
+        self.silent(watch, n=config.US_SILENT_MIN - 1, moves=0, turns=0)
+        self.assertFalse(watch.failed["left"])
+
+    def test_comes_back_after_two_matching_echoes_not_after_one_spike(self):
+        watch = EchoWatch()
+        self.silent(watch)
+        self.assertIsNone(watch.sample("left", 4.0))            # Störimpuls: noch nicht wieder da
+        self.assertIsNone(watch.sample("left", None))
+        self.assertTrue(watch.failed["left"])
+        self.assertIsNone(watch.sample("left", 20.0))
+        self.assertEqual(watch.sample("left", 21.5), "zurück")  # zwei passende Echos hintereinander
+        self.assertFalse(watch.failed["left"])
+
+    def test_two_echoes_far_apart_do_not_count(self):
+        watch = EchoWatch()
+        self.silent(watch)
+        watch.sample("left", 4.0)
+        self.assertIsNone(watch.sample("left", 4.0 + config.US_BACK_TOL_CM + 1))
+        self.assertTrue(watch.failed["left"])
+
+    def test_reset(self):
+        watch = EchoWatch()
+        self.silent(watch)
+        watch.reset()
+        self.assertFalse(any(watch.failed.values()))
+        self.assertEqual(watch.info("left"), {"ohne_echo": 0, "fahrten": 0, "drehungen": 0})
+
+
+class DeadSensorRobotTest(unittest.TestCase):
+    """RealRobot mit einem Sensor ohne Echo (nachgebaut): read_walls meldet seine Seite als unbekannt, Warnung, Trace."""
+
+    def make(self, dead="left"):
+        body = Body(wall_cm=None)
+        us = FakeUltrasonic(body)
+        measure = us.measure
+        us.measure = lambda side: (setattr(us, "last", {**us.last, side: None}) or None) if side == dead else measure(side)
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
+        seen = []
+        robot.trace = lambda what, **v: seen.append((what, v))
+        robot.start_clock()
+        return robot, seen
+
+    def age(self, robot):
+        """Fahrten und Drehungen melden, wie sie der Fahrcode zählt."""
+        for _ in range(config.US_SILENT_MOVES):
+            robot.echo_watch.moved()
+        for _ in range(config.US_SILENT_TURNS):
+            robot.echo_watch.turned()
+
+    def test_dead_sensor_side_is_unknown_not_open(self):
+        robot, seen = self.make("left")
+        walls = robot.read_walls()
+        self.assertIs(walls["left"], False)                     # anfangs: kein Echo = offen (noch kein Verdacht)
+        self.assertIsNone(robot.us_warning())
+        self.age(robot)
+        for _ in range(config.US_SILENT_MIN):
+            walls = robot.read_walls()
+        self.assertIsNone(walls["left"])                        # ausgefallen: unbekannt
+        self.assertIs(walls["right"], True)                     # die anderen Seiten messen normal
+        self.assertIn("us_ausfall", [w for w, _ in seen])
+        self.assertIn("links", robot.us_warning())
+
+    def test_poll_sensors_do_not_count(self):
+        """Messungen im Stand (Anzeige) sind nicht aufgezeichnet und zählen nicht für den EchoWatch."""
+        robot, _ = self.make("left")
+        self.age(robot)
+        for _ in range(10):
+            robot.poll_sensors()
+        self.assertFalse(robot.echo_watch.failed["left"])
+
+    def test_sensor_back_resets_warning(self):
+        robot, seen = self.make("left")
+        self.age(robot)
+        for _ in range(config.US_SILENT_MIN):
+            robot.read_walls()
+        self.assertIsNotNone(robot.us_warning())
+        robot.us.measure = FakeUltrasonic(Body(wall_cm=None)).measure
+        robot._watch_echoes()
+        robot.read_walls()
+        robot.read_walls()
+        self.assertFalse(robot.echo_watch.failed["left"])      # (vorne ohne Wand im Nachbau: darüber sagt der Test nichts)
+        self.assertNotIn("links", robot.us_warning() or "")
+        self.assertIn("us_zurück", [w for w, _ in seen])
+
+    def test_new_run_forgets_failure(self):
+        robot, _ = self.make("left")
+        self.age(robot)
+        for _ in range(config.US_SILENT_MIN):
+            robot.read_walls()
+        self.assertTrue(robot.echo_watch.failed["left"])
+        robot.start_clock()
+        self.assertFalse(robot.echo_watch.failed["left"])
+
+    def test_forward_and_turns_are_counted(self):
+        robot, _ = self.make("left")
+        robot.forward({TileType.BLACK})
+        robot.turn_right()
+        self.assertEqual(robot.echo_watch.info("left")["drehungen"], 1)
+        self.assertGreaterEqual(robot.echo_watch.info("left")["fahrten"], 1)
+
+
+class HardwareWaitTest(unittest.TestCase):
+    """Antwortet der BrickPi3 nicht (Motors liefert None), wartet der Fahrcode an Ort und Stelle und fährt danach weiter (seit 2026-12-02,
+    vorher brach eine Ausnahme den Lauf ab)."""
+
+    def test_forward_waits_while_brickpi_does_not_answer(self):
+        body = Body(wall_cm=None)
+        motors = FakeMotors(body)
+        real = motors.positions
+        calls = {"n": 0}
+        gone = int(config.STALL_S / config.HARDWARE_WAIT_S) + 3      # länger weg als der Stillstandswächter erlaubt
+
+        def positions():
+            calls["n"] += 1
+            return None if 15 <= calls["n"] < 15 + gone else real()
+
+        motors.positions = positions
+        robot = robot_for(motors, FakeUltrasonic(body), FakeColor(body))
+        seen = []
+        robot.trace = lambda what, **v: seen.append(what)
+        result = robot.forward(set())
+        self.assertIs(result.status, MoveStatus.OK)                 # die Wartezeit zählt nicht als Stillstand (kein „blockiert“)
+        self.assertEqual((seen.count("motoren_weg"), seen.count("motoren_zurück")), (1, 1))
+        self.assertAlmostEqual(body.x, TILE, delta=3.0)
+        self.assertGreaterEqual(robot._held_s, config.STALL_S)
+
+    def test_wait_ends_with_buttons(self):
+        body = Body(wall_cm=None)
+        motors = FakeMotors(body)
+        motors.positions = lambda: None
+        robot = robot_for(motors, FakeUltrasonic(body), FakeColor(body))
+        robot.clock.at(0.3, lambda: robot.interrupt("stop"))
+        with self.assertRaises(RunStopped):
+            robot.forward(set())
+
+
+def main_module():
+    import main
+    return main
 
 
 class ProgramTest(unittest.TestCase):
@@ -97,7 +295,7 @@ class ProgramTest(unittest.TestCase):
         self.addCleanup(loop.close)
         program = main.RobotProgram(loop)
         body = Body(wall_cm=None)
-        program.robot = RealRobot(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))
+        program.robot = robot_for(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))
         program.robot.motors.battery = lambda: 11.5
         program.robot.motors.power = lambda: (0, 0)
         program.robot.us.warning = program.robot.color.warning = None
@@ -119,11 +317,102 @@ class ProgramTest(unittest.TestCase):
         self.assertGreater(len(calls), 1)                       # nach dem Fehler weiter gelesen
         self.assertIsNone(program.error)                        # und der Fehler ist wieder weg
 
+    def test_state_has_warnings_for_failed_and_ignored_ultrasonic(self):
+        from navigation.explorer import Explorer
+        program = self.make()
+        robot = program.robot
+        robot.read_walls()                  # Seiten haben ein Echo: nicht „alle blind“
+        robot.echo_watch.failed["left"] = True
+        program.explorer = Explorer(robot)
+        program.explorer.ignored.add("front")
+        warnings = program.state_msg()["warnings"]
+        self.assertTrue(any("Ultraschall links" in w and "ausgefallen" in w for w in warnings), warnings)
+        self.assertTrue(any("Ultraschall vorne" in w and "widerspricht der Karte" in w for w in warnings), warnings)
+        robot.echo_watch.failed["left"] = False
+        program.explorer.ignored.clear()
+        self.assertFalse(any("Ultraschall" in w for w in program.state_msg()["warnings"]))
+
     def test_closing_ends_the_lack_of_progress_wait_like_k2(self):
         program = self.make()
         program.closing = True
         with mock.patch.object(config, "IDLE_SENSOR_S", 0.05):
             self.assertEqual(program.wait_for("lop", "stop"), "stop")
+
+    def test_worker_survives_unexpected_error(self):
+        program = self.make()
+        program._init_hardware = lambda: True
+        calls = []
+
+        def cycle(new_run, calibrate):
+            calls.append(1)
+            if len(calls) == 1:
+                raise KeyError("Programmfehler")
+            program.closing = True
+            return False, False
+        program._cycle = cycle
+        with mock.patch.object(main_module().time, "sleep"), self.assertLogs("robot", "ERROR"):
+            program.worker()
+        self.assertEqual(len(calls), 2)                         # nach dem Fehler weiter
+        self.assertIn("Programmfehler", program.error)
+
+    def test_parts_are_created_one_by_one(self):
+        """Fehlt eine Bibliothek, bleiben die anderen Teile angelegt; nur das fehlende wird neu versucht."""
+        import main
+        program = self.make()
+        program.robot = None
+        made = []
+        tries = {"n": 0}
+
+        def part(name, fail_first=False):
+            def make(*args, **kwargs):
+                if fail_first and tries["n"] == 0:
+                    tries["n"] += 1
+                    raise RuntimeError("Bibliothek lgpio fehlt")
+                made.append(name)
+                return mock.Mock(calibration=None, warning=None, integration_s=0.01, fault="")
+            return make
+        with mock.patch.object(main, "Motors", part("motors")), mock.patch.object(main, "Ultrasonic", part("us", True)), \
+                mock.patch.object(main, "ColorSensor", part("color")), mock.patch.object(main, "RealRobot"), \
+                mock.patch.object(main, "Buttons"), mock.patch.object(config, "GYRO_ENABLED", False), \
+                mock.patch.object(program.rec, "attach"), self.assertLogs("robot", "ERROR"):
+            self.assertFalse(program._init_hardware())
+            self.assertIn("lgpio", program.error)
+            self.assertEqual(made, ["motors", "color"])
+            self.assertTrue(program._init_hardware())
+        self.assertEqual(made, ["motors", "color", "us"])      # Motoren und Farbsensor nicht doppelt angelegt
+        self.assertIsNone(program.error)
+
+    def test_buttons_are_retried(self):
+        import main
+        program = self.make()
+        attempts = []
+
+        def buttons(on_press):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise RuntimeError("GPIO belegt")
+            return mock.Mock()
+        with mock.patch.object(main, "Buttons", buttons), mock.patch.object(config, "HARDWARE_RETRY_S", 0.0), \
+                mock.patch.object(config, "IDLE_SENSOR_S", 0.01), self.assertLogs("robot", "ERROR"):
+            program._init_buttons()
+            self.assertIn("Taster", program.state_msg()["warnings"][0])
+            threading.Timer(0.1, program.presses.put, ["start"]).start()
+            program.wait_for("start")
+        self.assertEqual(len(attempts), 2)
+        self.assertIsNone(program.button_warning)
+        self.assertIsNotNone(program.buttons)
+
+    def test_part_faults_are_shown(self):
+        program = self.make()
+        program.robot.motors.fault = "BrickPi3 antwortet nicht (OSError: SPI)"
+        program.robot.color.fault = "keine Antwort (kein ACK)"
+        program.robot.motors.battery = lambda: None             # BrickPi3 antwortet nicht: letzter Wert bleibt
+        program.battery = 11.0
+        with mock.patch.object(config, "BATTERY_READ_S", 0.0):
+            msg = program.state_msg()
+        self.assertIn("BrickPi3 antwortet nicht (OSError: SPI)", msg["warnings"])
+        self.assertIn("Farbsensor: keine Antwort (kein ACK)", msg["warnings"])
+        self.assertEqual(msg["sensors"]["battery"], 11.0)
 
     def test_state_msg_survives_brickpi_read_error(self):
         program = self.make()
@@ -170,7 +459,7 @@ class SettingsTest(unittest.IsolatedAsyncioTestCase):
         default_kd = config.STEER_KD
         config.write_settings({"STEER_KP": 2.0, "STEER_KD": 50.0}, self.file)
         body = Body(wall_cm=None)
-        robot = RealRobot(FakeMotors(body), FakeUltrasonic(body), FakeColor(body), settings_file=self.file)
+        robot = robot_for(FakeMotors(body), FakeUltrasonic(body), FakeColor(body), settings_file=self.file)
         robot.forward(set())
         self.assertEqual((config.STEER_KP, config.STEER_KD), (2.0, 50.0))
         config.write_settings({"STEER_KP": 3.0}, self.file)         # KD nicht mehr gesetzt = Standard
@@ -266,9 +555,9 @@ class LightAndSpeedTest(unittest.TestCase):
             body = Body(wall_cm=None)
             robot = make_robot(body)
             robot.speed_factor = factor
-            t0 = time.monotonic()
+            t0 = robot.clock.monotonic()
             robot.forward(set())
-            times[factor] = time.monotonic() - t0
+            times[factor] = robot.clock.monotonic() - t0
             self.assertAlmostEqual(body.x, TILE, delta=2.0)
         self.assertLess(times[1.3], times[1.0])
 
@@ -456,7 +745,7 @@ class StopMedianTest(unittest.TestCase):
     def drive_with_spike(self, back=False):
         body = Body(wall_cm=FACE + 2 * TILE)
         us = FrontSpikeUltrasonic(body, 23.0)
-        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
         seen = []
         robot.trace = lambda what, **v: seen.append((what, v))
         result = robot.forward(set())
@@ -499,7 +788,7 @@ class FarEchoTest(unittest.TestCase):
     def drive(self):
         body = Body(wall_cm=FACE + TILE)                    # Wand genau eine Kachel voraus: richtig ist Halt bei 30 cm
         us = FarEchoUltrasonic(body, 8.0, 77.0)
-        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
         with mock.patch.object(config, "ARRIVE_FIX_MAX_CM", 0.0):
             result = robot.forward(set())
         return body, result
@@ -550,6 +839,66 @@ class RelocatedTest(unittest.TestCase):
 
         main.competition(robot, Explorer(), lambda: "lop")
         self.assertEqual(calls[:3], ["clear", "relocated", "lop"])
+
+
+class RunErrorTest(unittest.TestCase):
+    """Unerwarteter Fehler im Lauf (seit 2026-12-02): Karte bleibt, die Kachel wird neu gemessen, der Lauf geht weiter (höchstens
+    RUN_ERROR_RETRIES mal); der Arbeits-Thread stirbt nie."""
+
+    class Explorer:
+        def __init__(self, fails):
+            self.mode, self.fails, self.calls = "", fails, []
+
+        def run(self):
+            self.calls.append("run")
+            self._step()
+
+        def resume(self):
+            self.calls.append("resume")
+            self._step()
+
+        def _step(self):
+            if self.fails:
+                self.fails -= 1
+                raise ValueError("Programmfehler")
+            self.mode = "fertig"
+
+        def recover(self):
+            self.calls.append("recover")
+
+    def test_run_goes_on_after_error(self):
+        import main
+        robot = make_robot(Body(wall_cm=None))
+        explorer = self.Explorer(fails=config.RUN_ERROR_RETRIES)
+        with self.assertLogs("robot", "ERROR"):
+            self.assertFalse(main.competition(robot, explorer, lambda: "stop"))
+        self.assertEqual(explorer.mode, "fertig")
+        self.assertEqual(explorer.calls, ["run"] + ["recover", "resume"] * config.RUN_ERROR_RETRIES)
+
+    def test_too_many_errors_end_the_run(self):
+        import main
+        robot = make_robot(Body(wall_cm=None))
+        explorer = self.Explorer(fails=10)
+        with self.assertLogs("robot", "ERROR"):
+            main.competition(robot, explorer, lambda: "stop")
+        self.assertTrue(explorer.mode.startswith("Fehler"))
+        self.assertEqual(explorer.calls.count("resume"), config.RUN_ERROR_RETRIES)
+
+    def test_recover_keeps_gyro_heading_but_drops_old_values(self):
+        robot = make_robot(Body(wall_cm=None))
+        robot._wall_values, robot._front_fresh, robot.heading_ref = {"front": 5.0}, 5.0, 12.0
+        robot._powered = True
+        robot.recover()
+        self.assertEqual((robot._wall_values, robot._front_fresh, robot._powered), (None, None, False))
+        self.assertEqual(robot.heading_ref, 12.0)
+
+    def test_real_explorer_recover_resenses_tile(self):
+        from navigation.explorer import Explorer
+        explorer = Explorer(make_robot(Body(wall_cm=None)))
+        explorer.planned = [(0, 1)]
+        explorer.recover()
+        self.assertEqual(explorer.planned, [])
+        self.assertIn(explorer.pos, explorer.resense)
 
 
 class ArrivalFixTest(unittest.TestCase):
@@ -625,7 +974,7 @@ class StillTimeTest(unittest.TestCase):
     def make(self, wall_cm):
         body = Body(wall_cm=wall_cm)
         us = self.Counting(body)
-        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
         robot.trace = lambda what, **v: self.seen.append((what, v))
         self.seen = []
         return body, us, robot
@@ -712,7 +1061,7 @@ class SlipMotors(FakeMotors):
         super().set_dps(left, right)
 
     def _advance(self):
-        now = time.monotonic()
+        now = self.body.clock.monotonic()
         dt = (now - self.t) * SPEEDUP
         self.t = now
         step = [d * dt for d in self.dps]
@@ -743,7 +1092,7 @@ class OpenSidesUltrasonic(FakeUltrasonic):
 class EncoderFilterTest(unittest.TestCase):
     def drive_with_glitch(self, ultrasonic=FakeUltrasonic, at_call=30):
         body = Body(wall_cm=FACE + TILE)
-        robot = RealRobot(GlitchMotors(body, at_call=at_call), ultrasonic(body), FakeColor(body))
+        robot = robot_for(GlitchMotors(body, at_call=at_call), ultrasonic(body), FakeColor(body))
         seen = []
         robot.trace = lambda what, **v: seen.append((what, v))
         return body, robot.forward(set()), seen
@@ -815,7 +1164,7 @@ class RetreatLadderTest(unittest.TestCase):
 
     def make(self, cap, release_on_back=False, wall_cm=FACE + 2 * TILE, ultrasonic=NoReadyUltrasonic):
         body = Body(wall_cm=wall_cm)
-        robot = RealRobot(SlipMotors(body, cap, release_on_back), ultrasonic(body), FakeColor(body))
+        robot = robot_for(SlipMotors(body, cap, release_on_back), ultrasonic(body), FakeColor(body))
         seen, rotations, backs = [], [], []
         robot.trace = lambda what, **v: seen.append((what, v))
         rotate, drive = robot._rotate, robot.drive_cm

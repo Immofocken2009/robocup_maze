@@ -310,7 +310,8 @@ function framePose(msg) {
   const p = msg.pose, m = msg.motion || {};
   const cm = m.forward_cm || 0, deg = m.turn_deg || 0;
   const [dx, dy] = DIR_STEP[p.dir];
-  const f = cm / 30;
+  const tile = (msg.sensors && msg.sensors.tile_cm) || 30;   // gemessenes Kachelraster (ältere Aufzeichnungen ohne: 30 cm)
+  const f = cm / tile;
   return { x: p.x + dx * f, y: p.y + dy * f, angle: p.dir + deg / 90 };
 }
 

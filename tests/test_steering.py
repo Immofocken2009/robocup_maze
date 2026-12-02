@@ -3,9 +3,9 @@ import unittest
 from unittest import mock
 
 import config
-from hardware.robot import RealRobot, Steering, fit_slope
+from hardware.robot import Steering, fit_slope
 from navigation.robot_interface import MoveStatus
-from tests.fakes import TILE, Body, FakeMotors, FakeUltrasonic, FakeColor, drive, C, FAR
+from tests.fakes import TILE, Body, FakeMotors, FakeUltrasonic, FakeColor, drive, C, FAR, robot_for
 
 
 class SteeringTest(unittest.TestCase):
@@ -190,7 +190,7 @@ class WallContactTest(unittest.TestCase):
 
     def run_forward(self, side, until_x):
         body = Body(wall_cm=None)
-        robot = RealRobot(FakeMotors(body), self.Scrape(body, side, until_x), FakeColor(body))
+        robot = robot_for(FakeMotors(body), self.Scrape(body, side, until_x), FakeColor(body))
         seen = []
         robot.trace = lambda what, **v: seen.append((what, v))
         return body, robot, seen, robot.forward(set())
@@ -199,7 +199,7 @@ class WallContactTest(unittest.TestCase):
         # Bei x < 8 schleift er rechts. Er hängt ab > 10 cm Strecke. Der Schleifwert endet nach dem Zurücksetzen.
         body = Body(wall_cm=None)
         us = self.Scrape(body, "right")
-        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
         seen = []
         robot.trace = lambda what, **v: seen.append((what, v))
         original = robot._rotate
@@ -222,7 +222,7 @@ class WallContactTest(unittest.TestCase):
     def test_left_turns_right(self):
         body = Body(wall_cm=None)
         us = self.Scrape(body, "left")
-        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
         seen = []
         robot.trace = lambda what, **v: seen.append((what, v))
         original = robot._rotate
@@ -291,7 +291,7 @@ class FrontSlipTest(unittest.TestCase):
     def run_forward(self, factor, free_after_back=False):
         body = Body(wall_cm=None)
         us = self.Slippy(body, factor)
-        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
         seen, actions = [], []
         robot.trace = lambda what, **v: seen.append((what, v))
         original = robot.set_action

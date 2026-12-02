@@ -28,17 +28,18 @@ def free_mb(path: Path) -> float:
 
 
 class CamRecorder:
-    def __init__(self, path: Path, rec, quality: int, encode):
+    def __init__(self, path: Path, rec, quality: int, encode, append: bool = False):
+        """append: an eine vorhandene Datei anhängen (Kamera-Prozess nach einem Absturz neu gestartet), `off` zählt ab ihrem Ende."""
         self.path = path
         self.rec = rec
         self.quality = quality
         self.encode = encode
         self.frames = 0
         self.dropped = 0
-        self.bytes = 0
         self.warning: str | None = None
         self._queue: queue.Queue = queue.Queue(maxsize=config.CAM_REC_QUEUE_MAX)
-        self._file = open(path, "wb")
+        self._file = open(path, "ab" if append else "wb")
+        self.bytes = self._file.tell()
         self._thread = threading.Thread(target=self._loop, name="cam_record", daemon=True)
         self._thread.start()
 
@@ -60,6 +61,7 @@ class CamRecorder:
                 if self.warning is None:
                     jpeg = self.encode(rgb, self.quality)
                     self._file.write(jpeg)
+                    self._file.flush()      # erst auf die Platte, dann die Indexzeile: stürzt der Prozess ab, passt jede Zeile zur Datei
                     self.rec.write("cam", ct=capture_t, off=self.bytes, len=len(jpeg), w=int(rgb.shape[1]), h=int(rgb.shape[0]),
                                    det=det)
                     self.bytes += len(jpeg)

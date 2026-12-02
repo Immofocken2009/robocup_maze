@@ -33,23 +33,29 @@ STATS_KEY = "_stats"    # in der Kalibrierung: {Farbe: {"mean": [4], "std": [4]}
 
 
 class ColorSensor:
-    def __init__(self, calibration_file: Path = config.COLOR_CALIBRATION_FILE):
-        self.bus = SMBus(config.COLOR_I2C_BUS)
-        chip_id = self._read(_ID)
-        if chip_id not in _IDS:
-            raise RuntimeError(f"Farbsensor: unerwartete ID 0x{chip_id:02X}")
-        cycles = max(1, min(256, round(config.COLOR_INTEGRATION_MS / 2.4)))
-        self._write(_ATIME, 256 - cycles)
-        self._write(_CONTROL, _GAINS[config.COLOR_GAIN])
-        self._write(_ENABLE, _PON)
-        time.sleep(0.003)
-        self._write(_ENABLE, _PON | _AEN)
-        self.integration_s = cycles * 0.0024
-        time.sleep(self.integration_s + 0.003)
+    """Fehler am Sensor bleiben hier: antwortet er nicht (I2C) oder misst er nicht mehr (nach einem Spannungseinbruch zurückgesetzt:
+    alle Werte 0), liefert `read_raw` None (Boden gilt dann als normal) und der Sensor wird neu eingerichtet: beim nächsten Zugriff
+    sofort, danach höchstens alle COLOR_RETRY_S, ohne zu warten (bis seine erste Messung fertig ist, gilt sie als unbekannt).
+    Antwortet er beim Start nicht, entsteht das Objekt trotzdem. Nur eine fehlende Bibliothek ist ein Fehler beim Anlegen."""
 
+    def __init__(self, calibration_file: Path = config.COLOR_CALIBRATION_FILE):
+        if SMBus is None:
+            raise RuntimeError("Bibliothek smbus2 fehlt (sudo apt install python3-smbus2): Farbsensor nicht nutzbar")
+        cycles = max(1, min(256, round(config.COLOR_INTEGRATION_MS / 2.4)))
+        self._atime = 256 - cycles
+        self.integration_s = cycles * 0.0024
         self.calibration, self.warning = load_calibration(calibration_file)
         self.last_raw: Raw | None = None
         self.last_color: str | None = None
+        self.bus = None
+        self.ok = False             # eingerichtet und antwortet
+        self.fault = ""             # Text, solange der Sensor nicht brauchbar ist
+        self.errors = 0
+        self.restarts = 0
+        self._retry_at = 0.0
+        self._ready_at = 0.0        # erste Messung nach dem Einrichten fertig
+        if self._connect():
+            time.sleep(max(0.0, self._ready_at - time.monotonic()))     # beim Start: erste Messung abwarten
 
     def _read(self, reg: int) -> int:
         return self.bus.read_byte_data(config.COLOR_I2C_ADDRESS, _COMMAND | reg)
@@ -57,22 +63,69 @@ class ColorSensor:
     def _write(self, reg: int, value: int):
         self.bus.write_byte_data(config.COLOR_I2C_ADDRESS, _COMMAND | reg, value)
 
-    def read_raw(self) -> Raw:
-        """Letzte fertige Messung des Sensors (misst ständig im Hintergrund)."""
-        data = self.bus.read_i2c_block_data(config.COLOR_I2C_ADDRESS,
-                                            _COMMAND | _AUTO_INCREMENT | _CDATAL, 8)
+    def _connect(self) -> bool:
+        """Sensor (neu) einrichten, höchstens alle COLOR_RETRY_S. True = eingerichtet (erste Messung ab _ready_at)."""
+        now = time.monotonic()
+        if now < self._retry_at:
+            return False
+        self._retry_at = now + config.COLOR_RETRY_S
+        try:
+            if self.bus is None:
+                self.bus = SMBus(config.COLOR_I2C_BUS)
+            chip_id = self._read(_ID)
+            if chip_id not in _IDS:
+                self.fault = f"unerwartete ID 0x{chip_id:02X} (kein TCS34725?)"
+                return False
+            self._write(_ATIME, self._atime)
+            self._write(_CONTROL, _GAINS[config.COLOR_GAIN])
+            self._write(_ENABLE, _PON)
+            time.sleep(0.003)                       # Datenblatt: 2,4 ms nach dem Einschalten
+            self._write(_ENABLE, _PON | _AEN)
+        except OSError as exc:
+            self.errors += 1
+            self.fault = f"keine Antwort ({exc})"
+            return False
+        if self.fault:
+            self.restarts += 1
+        self.ok, self.fault = True, ""
+        self._ready_at = time.monotonic() + self.integration_s + 0.003
+        return True
+
+    def _lost(self, fault: str):
+        self.ok, self.fault = False, fault
+        self._retry_at = 0.0                        # gleich beim nächsten Zugriff neu einrichten
+
+    def read_raw(self) -> Raw | None:
+        """Letzte fertige Messung des Sensors (misst ständig im Hintergrund). None = gerade keine (antwortet nicht, wird neu eingerichtet)."""
+        if not self.ok and not self._connect():
+            self.last_raw = None
+            return None
+        if time.monotonic() < self._ready_at:
+            self.last_raw = None                    # gerade eingerichtet: die erste Messung ist noch nicht fertig
+            return None
+        try:
+            data = self.bus.read_i2c_block_data(config.COLOR_I2C_ADDRESS, _COMMAND | _AUTO_INCREMENT | _CDATAL, 8)
+        except OSError as exc:
+            self.errors += 1
+            self._lost(f"keine Antwort ({exc})")
+            self.last_raw = None
+            return None
         c, r, g, b = (data[i] | data[i + 1] << 8 for i in range(0, 8, 2))
+        if not (r or g or b or c):                  # zurückgesetzt (misst nicht, die LED beleuchtet auch Schwarz): neu einrichten
+            self._lost("misst nicht (alle Werte 0), wird neu eingerichtet")
+            self.last_raw = None
+            return None
         self.last_raw = (r, g, b, c)
         return self.last_raw
 
     def read_color(self) -> str | None:
-        """Nächstliegende kalibrierte Farbe ('white', 'black', ...), None ohne Kalibrierung oder wenn unsicher."""
+        """Nächstliegende kalibrierte Farbe ('white', 'black', ...), None ohne Kalibrierung, ohne Messung oder wenn unsicher."""
         raw = self.read_raw()
-        self.last_color = classify(raw, self.calibration) if self.calibration else None
+        self.last_color = classify(raw, self.calibration) if raw is not None and self.calibration else None
         return self.last_color
 
     def read_tile(self) -> TileType:
-        """Boden als Kacheltyp. Ohne Kalibrierung immer NORMAL."""
+        """Boden als Kacheltyp. Ohne Kalibrierung oder ohne Messung NORMAL."""
         return COLOR_TO_TILE.get(self.read_color(), TileType.NORMAL)
 
     def read_floor(self, n: int = 3) -> TileType:
@@ -84,8 +137,12 @@ class ColorSensor:
         return Counter(tiles).most_common(1)[0][0]
 
     def close(self):
+        if self.bus is None:
+            return
         try:
             self._write(_ENABLE, 0)
+        except OSError:
+            pass
         finally:
             self.bus.close()
 

@@ -21,12 +21,13 @@ from tools.replay_run import replay_run
 
 
 def record(path: Path, lop_at_s: float | None = None, seed: int = 1, settings_file: Path | None = None,
-           calibrate: bool = True) -> Explorer:
+           calibrate: bool = True, dead: tuple[str, ...] = ()) -> Explorer:
     """Einen Lauf mit Rauschen und Schlupf aufzeichnen; lop_at_s: dann K3 drücken (Lack of Progress)."""
     world = SimWorld.load("sonderboeden")
     hw = SimHardware(world, noise=True, slip=True)
     hw.body.rng = random.Random(seed)
     hw.ultrasonic.rng = random.Random(seed + 1000)
+    hw.ultrasonic.dead |= set(dead)
     robot = SimDrivingRobot(hw)
     robot.settings_file = settings_file
     rec = Recorder()
@@ -97,6 +98,15 @@ class RunLogTest(unittest.TestCase):
         same, report = replay_run(read_run(self.path)[0])
         self.assertTrue(same, report)
 
+    def test_replay_with_dead_ultrasonic_is_identical(self):
+        """Lauf mit ausgefallenem Sensor (Erkennung, Nachmessen, Ignorieren): rechnet sich 1:1 nach."""
+        record(self.path, dead=("left",))
+        records, _ = read_run(self.path)
+        calcs = {r["what"] for r in records if r["k"] == "calc"}
+        self.assertIn("us_ausfall", calcs)
+        same, report = replay_run(records)
+        self.assertTrue(same, report)
+
     def test_replay_of_backward_drive_is_identical(self):
         """Eine Aufzeichnung mit Rückwärtsfahrten (Trace `rückwärts`, `fahrt` mit richtung) rechnet sich 1:1 nach."""
         record(self.path, seed=2)
@@ -165,6 +175,38 @@ class RunLogTest(unittest.TestCase):
         same, report = replay_run(records)
         self.assertFalse(same)
         self.assertIn(f"t = {target['t']:.4f}", report)
+
+    def test_cannot_create_file_runs_without_recording(self):
+        """Durchsicht 2026-12-02: Karte voll oder nur lesbar: ließ sich die Datei nicht anlegen, starb der Arbeits-Thread (kein Lauf mehr)."""
+        blocked = Path(self.dir.name) / "datei"
+        blocked.write_text("")
+        explorer = record(blocked / "lauf.jsonl.gz")             # Elternordner ist eine Datei: Anlegen schlägt fehl
+        self.assertGreater(len(explorer.maze.visited), 3)        # der Lauf lief trotzdem
+        rec = Recorder()
+        rec.start(blocked / "x.jsonl.gz")
+        self.assertIsNone(rec.log)
+        self.assertIn("nicht möglich", rec.problem())
+        rec.write("io", src="x")                                 # nichts passiert
+        rec.stop()
+
+    def test_write_error_stops_recording_not_run(self):
+        """Schreibfehler mitten im Lauf: die Aufzeichnung endet, nimmt nichts mehr an (kein Speicher läuft voll), der Lauf geht weiter."""
+        rec = Recorder()
+        rec.start(self.path)
+        log = rec.log
+        log._file.write = mock.Mock(side_effect=OSError(28, "No space left on device"))
+        rec.write("io", src="a")
+        for _ in range(200):
+            if log.failed:
+                break
+            log._writer.join(0.01)
+        self.assertIn("abgebrochen", rec.problem())
+        for _ in range(1000):
+            rec.write("io", src="b")
+        self.assertEqual(log._queue.qsize(), 0)
+        rec.stop()
+        self.assertFalse(log._writer.is_alive())
+        self.assertIn("No space", rec.problem())                 # Warnung bleibt bis zur nächsten Aufzeichnung
 
     def test_cut_off_recording(self):
         """Strom weg mitten im Lauf: alles bis zum letzten Schreiben ist lesbar und rechnet nach."""

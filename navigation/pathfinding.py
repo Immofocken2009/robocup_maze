@@ -5,6 +5,7 @@ Ergebnis ist eine Liste von Aktionen: "F" (vorwärts), "B" (rückwärts, Blickri
 """
 import heapq
 import itertools
+from collections.abc import Callable
 
 import config
 from navigation.maze_map import Dir, MazeMap, Pos, TileType, step
@@ -88,21 +89,118 @@ def follow(pos: Pos, heading: Dir, actions: list[str]) -> list[State]:
     return states
 
 
-def estimate_time(maze: MazeMap, pos: Pos, heading: Dir, actions: list[str],
-                  times: dict[str, float] | None = None) -> float:
-    """Geschätzte Fahrzeit in Sekunden für eine Aktionsliste (reine Zeit, ohne Planungsaufschläge).
-    `times` ersetzt die Werte aus config je Art: {"F": Kachel vorwärts, "B": Kachel rückwärts, "T": 90°-Drehung}."""
-    t = {"F": config.MOVE_TIME_S, "B": config.MOVE_BACK_TIME_S, "T": config.TURN_TIME_S, **(times or {})}
-    total = 0.0
-    for a, (p, _) in zip(actions, follow(pos, heading, actions)[1:]):
-        if a == "F":
-            total += t["F"]
-            if maze.kind(p) is TileType.BLUE:
-                total += config.BLUE_WAIT_S
-        elif a == "B":
-            total += t["B"]
-            if maze.kind(p) is TileType.BLUE:
-                total += config.BLUE_WAIT_S
+def action_kinds(maze: MazeMap, pos: Pos, heading: Dir, actions: list[str],
+                 is_fast: Callable[[Pos, Dir], bool] | None = None) -> list[str]:
+    """Art jeder Aktion für die Zeitschätzung, in der Reihenfolge der Ausführung:
+    "N" vorwärts auf eine neue (unbesuchte) Kachel, "F" vorwärts auf eine besuchte, "K" vorwärts auf eine besuchte im schnellen Tempo
+    (`is_fast(von, Blickrichtung)` sagt, ob die Fahrt schnell ist), "B" rückwärts, "T" 90°-Drehung, "W" Warten auf einer blauen Kachel
+    (steht nach der Fahrt auf die blaue Kachel)."""
+    kinds = []
+    states = follow(pos, heading, actions)
+    for a, (p, _), (q, h) in zip(actions, states, states[1:]):
+        if a in ("F", "B"):
+            if a == "B":
+                kinds.append("B")
+            elif q not in maze.visited:
+                kinds.append("N")
+            else:
+                kinds.append("K" if is_fast is not None and is_fast(p, h) else "F")
+            if maze.kind(q) is TileType.BLUE:
+                kinds.append("W")
         else:
-            total += t["T"]
-    return total
+            kinds.append("T")
+    return kinds
+
+
+def estimate_time(maze: MazeMap, pos: Pos, heading: Dir, actions: list[str],
+                  times: dict[str, float] | None = None,
+                  is_fast: Callable[[Pos, Dir], bool] | None = None) -> float:
+    """Geschätzte Fahrzeit in Sekunden für eine Aktionsliste (reine Zeit, ohne Planungsaufschläge).
+    `times` ersetzt die Werte aus config je Art: {"F": Kachel vorwärts, "B": rückwärts, "T": 90°-Drehung, optional "N" (neue Kachel) und
+    "K" (schnell auf bekannte Kachel); fehlt "N" oder "K", gilt "F")}. Ohne `is_fast` gibt es keine schnellen Fahrten."""
+    t = {"F": config.MOVE_TIME_S, "B": config.MOVE_BACK_TIME_S, "T": config.TURN_TIME_S, **(times or {})}
+    t.setdefault("N", t["F"])
+    t.setdefault("K", t["F"])
+    t["W"] = config.BLUE_WAIT_S
+    return sum(t[kind] for kind in action_kinds(maze, pos, heading, actions, is_fast))
+
+
+class TimeModel:
+    """Lernt aus dem Lauf, wie lange die Aktionsarten dauern (N, F, K, B, T, siehe `action_kinds`), und schätzt damit Zeit und Streuung eines Wegs.
+
+    Je Art: Anzahl, Mittel und Streuung (Welford) der erfolgreichen Aktionen. Die Erwartung ist das mit `TIME_PRIOR_N` Messungen zum Startwert
+    geschrumpfte Mittel (wenige Messungen bleiben nahe am Startwert, viele bestimmen es; sie kann auch unter dem Startwert liegen). Die Streuung wird
+    ebenso geschrumpft. Dazu die Verlustzeit verfehlter Aktionen (blockiert, schwarz erkannt) als Zuschlag je erfolgreicher Fahrt. Keine Hardware."""
+
+    KINDS = ("N", "F", "K", "B", "T")
+    MOVES = ("N", "F", "K", "B")
+
+    def __init__(self):
+        self.n = dict.fromkeys(self.KINDS, 0)
+        self.mean = dict.fromkeys(self.KINDS, 0.0)
+        self._m2 = dict.fromkeys(self.KINDS, 0.0)
+        self.loss_s = 0.0           # Zeit aller Aktionen ohne Erfolg
+        self.loss_events = 0
+
+    # --- Lernen -------------------------------------------------------------
+
+    def add(self, kind: str, seconds: float):
+        self.n[kind] += 1
+        delta = seconds - self.mean[kind]
+        self.mean[kind] += delta / self.n[kind]
+        self._m2[kind] += delta * (seconds - self.mean[kind])
+
+    def add_loss(self, seconds: float):
+        self.loss_s += max(0.0, seconds)
+        self.loss_events += 1
+
+    # --- Werte --------------------------------------------------------------
+
+    @staticmethod
+    def prior(kind: str) -> float:
+        """Startwert aus config (bis genug gemessen ist). "K": der Fahrzeitanteil von MOVE_TIME_S läuft mit KNOWN_SPEED_FACTOR schneller."""
+        if kind == "K":
+            factor = max(1.0, config.KNOWN_SPEED_FACTOR)
+            return config.MOVE_TIME_S - (config.MOVE_TIME_S - config.MOVE_MEASURE_S) * (1.0 - 1.0 / factor)
+        return {"N": config.MOVE_TIME_S, "F": config.MOVE_TIME_S, "B": config.MOVE_BACK_TIME_S, "T": config.TURN_TIME_S}[kind]
+
+    def expected(self, kind: str) -> float:
+        k0 = config.TIME_PRIOR_N
+        return (self.n[kind] * self.mean[kind] + k0 * self.prior(kind)) / (self.n[kind] + k0)
+
+    def sigma(self, kind: str) -> float:
+        """Streuung einer einzelnen Aktion dieser Art (geschrumpft zur Startstreuung)."""
+        k0, n = config.TIME_PRIOR_N, self.n[kind]
+        own = self._m2[kind] / (n - 1) if n >= 2 else 0.0
+        prior = (config.TIME_PRIOR_SIGMA_FRAC * self.prior(kind)) ** 2
+        weight = max(0, n - 1)
+        return ((weight * own + k0 * prior) / (weight + k0)) ** 0.5
+
+    def means(self) -> dict[str, float]:
+        """Erwartung je Art (für estimate_time)."""
+        return {kind: self.expected(kind) for kind in self.KINDS}
+
+    def measured(self) -> dict[str, float | None]:
+        """Rohes Mittel je Art (None = noch nie gemessen), für die Anzeige."""
+        return {kind: (self.mean[kind] if self.n[kind] else None) for kind in self.KINDS}
+
+    def loss_per_move(self) -> float:
+        """Verlustzeit je erfolgreicher Fahrt (verfehlte Aktionen gelten als Zuschlag auf die folgenden Fahrten)."""
+        moves = sum(self.n[kind] for kind in self.MOVES)
+        return self.loss_s / moves if moves else 0.0
+
+    # --- Schätzung ----------------------------------------------------------
+
+    def estimate(self, kinds: list[str]) -> tuple[float, float, float]:
+        """(Zeit in s, Streuung in s, davon Verlustzuschlag in s) für eine Liste von Aktionsarten (`action_kinds`).
+        Streuung: zufällige Anteile addieren sich quadratisch, dazu der systematische Fehler des Mittels je Art (alle Aktionen einer Art liegen
+        gemeinsam daneben): (Anzahl · Streuung / √(n + k0))²."""
+        k0 = config.TIME_PRIOR_N
+        count = {kind: kinds.count(kind) for kind in self.KINDS}
+        total = sum(count[kind] * self.expected(kind) for kind in self.KINDS) + kinds.count("W") * config.BLUE_WAIT_S
+        surcharge = self.loss_per_move() * sum(count[kind] for kind in self.MOVES)
+        variance = 0.0
+        for kind in self.KINDS:
+            sigma = self.sigma(kind)
+            variance += count[kind] * sigma ** 2 + (count[kind] * sigma) ** 2 / (self.n[kind] + k0)
+        return total + surcharge, variance ** 0.5, surcharge

@@ -1,8 +1,7 @@
 """Nachgebaute Hardware für die Tests des Fahrcodes (Motoren, Ultraschall, Farbsensor, BrickPi3) und
 kleine gemeinsame Hilfen. Kein Testmodul; die Tests importieren von hier (`from tests.fakes import ...`)."""
-import time
-
 import config
+from hardware.gyro import GAP
 from hardware.robot import RealRobot, Steering
 from navigation.maze_map import TileType
 
@@ -11,14 +10,38 @@ TILE = config.TILE_SIZE_CM
 FACE = (TILE - config.WALL_THICKNESS_CM) / 2   # Wandfläche von der Kachelmitte
 
 
+class SimClock:
+    """Uhr für die Tests (statt der echten Zeit): steht, bis der Fahrcode sleep() aufruft, und springt dann, ohne zu warten. So laufen
+    die Tests des Fahrcodes ohne echtes Warten und immer gleich (Rechenzeit zählt nicht als Fahrzeit).
+    at(dt, fn): fn aufrufen, sobald die Uhr dt Sekunden weiter ist (z.B. einen Taster drücken, statt threading.Timer in echter Zeit)."""
+
+    def __init__(self, t: float = 1000.0):
+        self.t = t
+        self._events: list[tuple[float, object]] = []
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def sleep(self, seconds: float):
+        self.t += max(0.0, seconds)
+        for event in [e for e in self._events if e[0] <= self.t]:
+            self._events.remove(event)
+            event[1]()
+
+    def at(self, dt: float, fn):
+        self._events.append((self.t + dt, fn))
+
+
 class Body:
-    """Gerade Strecke mit einer Wand vorne (Abstand ihrer Fläche von der Mitte der Startkachel)."""
+    """Gerade Strecke mit einer Wand vorne (Abstand ihrer Fläche von der Mitte der Startkachel). Trägt die Uhr, die Motoren-Nachbau
+    und Roboter gemeinsam benutzen."""
 
     def __init__(self, wall_cm: float | None, floors: list[TileType] | None = None):
         self.wall_cm = wall_cm
         self.floors = floors or [TileType.NORMAL] * 10
         self.x = 0.0
         self.furthest = 0.0
+        self.clock = SimClock()
 
     def max_x(self) -> float:
         """Weiter kommt der Roboter nicht (Vorderkante an der Wand)."""
@@ -30,10 +53,10 @@ class FakeMotors:
         self.body = body
         self.pos = [0.0, 0.0]
         self.dps = [0.0, 0.0]
-        self.t = time.monotonic()
+        self.t = body.clock.monotonic()
 
     def _advance(self):
-        now = time.monotonic()
+        now = self.body.clock.monotonic()
         dt = (now - self.t) * SPEEDUP
         self.t = now
         step = [d * dt for d in self.dps]
@@ -111,7 +134,12 @@ class FakeColor:
 
 
 def make_robot(body: Body) -> RealRobot:
-    return RealRobot(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))
+    return robot_for(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))
+
+
+def robot_for(motors: FakeMotors, us, color, **kwargs) -> RealRobot:
+    """RealRobot mit der Uhr des Motoren-Nachbaus (SimClock seines Body)."""
+    return RealRobot(motors, us, color, clock=motors.body.clock, **kwargs)
 
 
 class BlindUltrasonic(FakeUltrasonic):
@@ -122,14 +150,37 @@ class BlindUltrasonic(FakeUltrasonic):
 
 
 class FakeBrickPi3:
-    """BrickPi3 ohne Hardware: Port-Bits wie im Original, die ersten `lose` Schreibbefehle gehen verloren."""
+    """BrickPi3 ohne Hardware: Port-Bits wie im Original, die ersten `lose` Schreibbefehle gehen verloren. `absent`: so oft scheitert
+    das Anlegen noch (keine SPI-Antwort); `fail` (je Objekt): so viele Zugriffe scheitern mit OSError."""
     PORT_A, PORT_B, PORT_C, PORT_D = 1, 2, 4, 8
     MOTOR_FLOAT = -128
     lose = 0
+    absent = 0
 
     def __init__(self):
+        if FakeBrickPi3.absent > 0:
+            FakeBrickPi3.absent -= 1
+            raise OSError("No SPI response")
         self.power = {p: 0 for p in (1, 2, 4, 8)}
         self.sent = []
+        self.fail = 0
+
+    def _maybe_fail(self):
+        if self.fail > 0:
+            self.fail -= 1
+            raise OSError("No SPI response")
+
+    def get_motor_encoder(self, port: int):
+        self._maybe_fail()
+        return 100 * port
+
+    def get_voltage_battery(self):
+        self._maybe_fail()
+        return 8.0
+
+    def set_motor_dps(self, port: int, dps: int):
+        self._maybe_fail()
+        self.sent.append((port, ("dps", dps)))
 
     def set_motor_power(self, ports: int, power: int):
         self.sent.append((ports, power))
@@ -163,7 +214,8 @@ class FakeGyro:
     """Gyro ohne Hardware für RealRobot. Der Winkel (Grad, positiv = rechts) kommt aus den Encodern der FakeMotors
     (Drehung = (links - rechts) / 2 Encodergrad, MOTOR_DEG_PER_90 je 90°) mal `gain`; beim Abschalten der Motoren rollt er
     `coast_deg` weiter (Überschwingen). Oder der Test setzt den Winkel mit `set(angle)` (dann ohne Motoren).
-    `fail_at`: ab dieser Abweichung vom Start (Grad, Betrag) liefert poll None (Ausfall mitten in der Drehung)."""
+    `fail_at`: ab dieser Abweichung vom Start (Grad, Betrag) liefert poll None (Ausfall mitten in der Drehung).
+    `gap = True`: die nächste Abfrage meldet GAP (Messungen verloren, FIFO neu gestartet), danach wieder Winkel."""
 
     def __init__(self, motors: FakeMotors | None = None, gain: float = 1.0, coast_deg: float = 0.0, fail_at: float | None = None):
         self.motors = motors
@@ -174,6 +226,7 @@ class FakeGyro:
         self.polls: list[bool] = []
         self.restarts = 0
         self.fault = ""
+        self.gap = False
         self._moving = 0            # Richtung der letzten Motorbewegung (+1/-1), 0 = steht
         self._enc0 = 0.0
         self._manual = motors is None
@@ -194,6 +247,9 @@ class FakeGyro:
             if self._moving and not direction:      # Motoren gerade abgeschaltet: ausrollen
                 self.angle += self._moving * self.coast_deg
             self._moving = direction
+        if self.gap:
+            self.gap = False
+            return GAP
         if self.fail_at is not None and abs(self.angle) >= self.fail_at:
             return None
         return self.angle

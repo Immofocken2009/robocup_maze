@@ -12,6 +12,7 @@ Rechenhilfen: Lenkung/Schrägstand in hardware/steering.py, Haltepunkt/Stillstan
 Taster (main.py) unterbrechen jede Aktion über interrupt(): K2 -> RunStopped, K3 -> LackOfProgress.
 """
 import math
+import statistics
 import time
 from collections import Counter, deque
 from collections.abc import Callable
@@ -20,11 +21,12 @@ from itertools import cycle
 # Die verschobenen Namen bleiben aus hardware.robot importierbar (bestehender Code, Tests).
 import config
 from hardware.color_sensor import COLOR_TO_TILE, ColorSensor
-from hardware.drive_math import (StallWatch, arrival_fix, arrival_target, centering_plan, stop_distance,  # noqa: F401
+from hardware.drive_math import (EchoWatch, StallWatch, arrival_fix, arrival_target, centering_plan, stop_distance,  # noqa: F401
                                  stop_distance_back, stop_median)
+from hardware.gyro import GAP
 from hardware.motors import Motors
 from hardware.steering import STEER_TEXT, HeadingEstimate, Steering, _clamp, fit_slope  # noqa: F401
-from hardware.ultrasonic import Ultrasonic
+from hardware.ultrasonic import NAMES, Ultrasonic
 from navigation.maze_map import TileType
 from navigation.robot_interface import MoveResult, MoveStatus, RobotInterface
 
@@ -47,9 +49,15 @@ class TimeUp(Exception):
     """Die 8 Minuten sind abgelaufen."""
 
 
-class SensorsBlind(Exception):
-    """Alle drei Ultraschallsensoren melden mehrmals hintereinander gar kein Echo: Hardwarefehler
-    (Versorgung, Kabel), der Roboter würde sonst blind weiterfahren und lauter offene Wände eintragen."""
+class _HoldClock:
+    """Uhr für den Stillstandswächter: ohne die Zeit, in der der Fahrcode auf Hardware gewartet hat (BrickPi3 antwortete nicht),
+    sonst gälte die Wartezeit als stehende Ketten. Ruft die Roboter-Uhr genauso oft auf wie vorher (Nachrechnen bleibt 1:1)."""
+
+    def __init__(self, robot: "RealRobot"):
+        self.robot = robot
+
+    def monotonic(self) -> float:
+        return self.robot.clock.monotonic() - self.robot._held_s
 
 
 class RealRobot(RobotInterface):
@@ -72,10 +80,15 @@ class RealRobot(RobotInterface):
         self.action = "bereit"
         self.detail = ""
         self.motion: dict | None = None     # {"forward_cm": x} oder {"turn_deg": x}, seit Aktionsbeginn
-        self.walls: dict[str, bool] | None = None   # zuletzt erkannte Wände
+        self.walls: dict[str, bool | None] | None = None   # zuletzt erkannte Wände (None = Sensor ausgefallen, unbekannt)
         self.floor: TileType | None = None          # zuletzt erkannter Boden
         self._wall_values = None    # letzte Wandmessung, solange der Roboter seither nicht gefahren oder gedreht ist
         self.blind_streak = 0       # Wandmessungen hintereinander, bei denen alle drei Sensoren kein Echo hatten
+        self.echo_watch = EchoWatch()   # einzelner Ultraschallsensor ausgefallen (lange kein Echo): seine Seite gilt in read_walls als unbekannt
+        self._polling = False       # poll_sensors misst gerade (nur Anzeige, nicht aufgezeichnet: zählt nicht für den EchoWatch)
+        self._watch_echoes()
+        self._held_s = 0.0          # so lange hat der Fahrcode insgesamt auf Hardware gewartet (zählt nicht als Stillstand)
+        self._stall_clock = _HoldClock(self)
         self.encoders = (0.0, 0.0)
         self.corridor_cm = config.CORRIDOR_CM   # gemessene Gangbreite, bleibt über die Fahrten erhalten
         # Freier Raum hinter dem Roboter (cm) fürs Zurücksetzen; kein Sensor hinten: nach einer Fahrt = gefahrene Strecke
@@ -107,14 +120,45 @@ class RealRobot(RobotInterface):
         self._powered = False       # die Motoren sind befohlen (für den Nullpunkt des Gyros: nur im Stand nachführen)
         self._yaw_seen: float | None = None     # letzter brauchbarer Winkel (wenn das Gyro mitten in einer Drehung ausfällt)
         self._yaw_lost = False
+        self._moved_since_yaw = False   # Motoren seit dem letzten Gyro-Winkel an gewesen (fehlen Messungen, kann er sich gedreht haben)
         self.light = 0              # Helligkeit der Identification Light in % (nur Anzeige)
         self.speed_factor = 1.0     # Fahrtempo vorwärts (Explorer setzt es > 1 auf bekannten Strecken)
+
+    def _watch_echoes(self):
+        """Jede Ultraschallmessung (auch die in median, median_fast, read_all) an den EchoWatch melden. Die Messung selbst bleibt unverändert
+        (gleiche Hardware-Aufrufe, das Nachrechnen bleibt 1:1); die Aufzeichnung hängt sich später außen herum (Recorder.attach)."""
+        measure = self.us.measure
+
+        def watched(side):
+            cm = measure(side)
+            if not self._polling:
+                self._echo_seen(side, cm)
+            return cm
+        self.us.measure = watched
+
+    def _echo_seen(self, side: str, cm: float | None):
+        event = self.echo_watch.sample(side, cm)
+        if event == "aus":
+            self.trace("us_ausfall", seite=side, **self.echo_watch.info(side))
+            self.on_change()
+        elif event == "zurück":
+            self.trace("us_zurück", seite=side, wert=cm)
+            self.on_change()
+
+    def us_warning(self) -> str | None:
+        """Für die Anzeige: einzelne Ultraschallsensoren, die als ausgefallen gelten."""
+        failed = [NAMES[side] for side in EchoWatch.SIDES if self.echo_watch.failed[side]]
+        if not failed:
+            return None
+        return (f"Ultraschall {', '.join(failed)}: lange kein Echo, gilt als ausgefallen (Seite unbekannt, wird mit einem anderen Sensor "
+                f"nachgemessen). Kabel prüfen")
 
     # --- Steuerung durch main.py ------------------------------------------------
 
     def start_clock(self, calibration_s: float = config.CALIBRATION_TIME_S):
         """Uhr starten; calibration_s: so viel der Spielzeit ist schon verbraucht (Kalibrieren)."""
         self._tile_reset()
+        self.echo_watch.reset()
         self.calibration_s = calibration_s
         self.started_at = self.clock.monotonic()
         self.heading_ref, self.heading_trim, self._trim_set = None, 0.0, False     # der Start steht gerade: die Richtung jetzt ist Sollrichtung 0
@@ -131,6 +175,7 @@ class RealRobot(RobotInterface):
         self.walls = None
         self.floor = None
         self.blind_streak = 0
+        self.echo_watch.reset()
         self.rear_free_cm = None
         self.front_free_cm = None
         self._front_fresh = None
@@ -156,6 +201,16 @@ class RealRobot(RobotInterface):
         if self.gyro is not None:
             self.gyro.restart()                 # FIFO neu: Lack of Progress dauert länger, als der FIFO puffert
 
+    def recover(self):
+        """Nach einem unerwarteten Fehler mitten in einer Aktion: Motoren aus, die Werte der abgebrochenen Aktion gelten nicht mehr
+        (wie `relocated`, aber die Gyro-Sollrichtung bleibt: niemand hat ihn umgesetzt)."""
+        self._float()
+        self._wall_values = None
+        self.rear_free_cm = None
+        self.front_free_cm = None
+        self._front_fresh = None
+        self.motion = None
+
     def interrupt(self, reason: str):
         """Von einem anderen Thread: laufende Aktion abbrechen ('stop' oder 'lop')."""
         self._interrupt = reason
@@ -165,12 +220,19 @@ class RealRobot(RobotInterface):
 
     def poll_sensors(self):
         """Im Stand alle Sensoren einmal lesen (für die Anzeige)."""
-        self.us.read_all()
+        self._polling = True
+        try:
+            self.us.read_all()
+        finally:
+            self._polling = False
         self.color.read_color()
-        self.encoders = self.motors.positions()
+        positions = self.motors.positions()
+        if positions is not None:                   # None: BrickPi3 antwortet gerade nicht (letzte Werte bleiben in der Anzeige)
+            self.encoders = positions
         if self.gyro is not None:
             self._powered = False
-            self.yaw = self.gyro.poll(False)        # im Stand: Nullpunkt nachführen, FIFO leeren
+            value = self.gyro.poll(False)           # im Stand: Nullpunkt nachführen, FIFO leeren
+            self.yaw = None if value == GAP else value
 
     def sensors(self) -> dict:
         color = self.color.last_color
@@ -201,24 +263,41 @@ class RealRobot(RobotInterface):
             setattr(config, name, values.get(name, default))
         self.trace("einstellungen", werte={name: getattr(config, name) for name in self._defaults})
 
-    def read_walls(self) -> dict[str, bool]:
+    def read_walls(self) -> dict[str, bool | None]:
         self._begin("misst Wände")
         if self._front_fresh is not None:       # vorne schon am Kachelende gemessen (`_settle`): nur die Seiten messen
             values = {"front": self._front_fresh,
                       **{side: self.us.median_fast(side, config.US_READINGS) for side in ("left", "right")}}
         else:
             values = self.us.read_all(config.US_READINGS)
-        self.walls = {side: v is not None and v < config.WALL_THRESHOLD_CM for side, v in values.items()}
+        # Sensor ausgefallen (EchoWatch): seine Seite ist unbekannt (None), nicht „offen“
+        self.walls = {side: None if self.echo_watch.failed[side] else v is not None and v < config.WALL_THRESHOLD_CM
+                      for side, v in values.items()}
         self.trace("wände", werte=values, wände=self.walls)
         self._wall_values = values
         self._tile_sample(values)
         self.blind_streak = self.blind_streak + 1 if all(v is None for v in values.values()) else 0
         self.on_change()
         if self.blind_streak >= config.US_BLIND_STOP:
-            self._float()
-            self.trace("ultraschall_blind", streak=self.blind_streak)
-            raise SensorsBlind(config.US_BLIND_WARN)
+            self._wait_for_echo()
+            return self.read_walls()            # neu messen, sobald ein Sensor wieder antwortet
         return self.walls
+
+    def _wait_for_echo(self):
+        """Alle drei Ultraschallsensoren ohne Echo (z.B. Wackelkontakt an der gemeinsamen Versorgung, Lauf 2026-11-10 14:23): nicht blind
+        weiterfahren, den Lauf aber auch nicht beenden. Stehen bleiben und alle US_BLIND_RETRY_S neu messen, bis wieder ein Sensor
+        antwortet (Ultrasonic richtet sich bei Fehlern selbst neu ein). Taster und Zeitlimit wirken weiter (_check)."""
+        self._float()
+        self.trace("ultraschall_blind", streak=self.blind_streak)
+        self.set_action("Ultraschall ausgefallen", "wartet, bis ein Sensor wieder antwortet")
+        t0 = self.clock.monotonic()
+        while True:
+            self._check()
+            self.clock.sleep(config.US_BLIND_RETRY_S)
+            if any(v is not None for v in self.us.read_all(1).values()):
+                break
+        self.blind_streak = 0
+        self.trace("ultraschall_zurück", gewartet=self.clock.monotonic() - t0)
 
     def _tile_reset(self):
         """Neuer Lauf: das Kachelmaß vom Lauf davor verwerfen, am Start wird neu gemessen."""
@@ -229,7 +308,8 @@ class RealRobot(RobotInterface):
 
     def _tile_sample(self, values: dict):
         """Kachelraster aus einer Wandmessung zwischen zwei Wänden: Gang = links + rechts + Abstand der Seitensensoren, Raster = Gang + Wanddicke (unabhängig davon, ob er
-        mittig steht und von einer leichten Schräglage nur ein wenig). Erst `TILE_SAMPLES` Messungen (Median) legen das Maß für den Lauf fest, vorher gilt der Median bisheriger Messungen,
+        mittig steht und von einer leichten Schräglage nur ein wenig). Erst `TILE_SAMPLES` Messungen (Median; bei gerader Anzahl das Mittel der beiden mittleren) legen das Maß für den Lauf
+        fest, vorher gilt der Median bisheriger Messungen,
         sobald er mehr als `TILE_APPLY_MIN_DELTA_CM` vom jetzigen Maß abweicht. Ohne zwei gegenüberliegende Wände (offener Raum, Ecke) bleibt das Maß wie es ist."""
         if not config.TILE_AUTO or len(self._tile_samples) >= config.TILE_SAMPLES:
             return
@@ -242,7 +322,7 @@ class RealRobot(RobotInterface):
         if not config.TILE_RANGE_CM[0] - margin <= tile <= config.TILE_RANGE_CM[1] + margin:
             return
         self._tile_samples.append(tile)
-        median = sorted(self._tile_samples)[len(self._tile_samples) // 2]
+        median = statistics.median(self._tile_samples)
         estimate = round(max(config.TILE_RANGE_CM[0], min(config.TILE_RANGE_CM[1], median)), 1)
         applied = abs(estimate - config.TILE_SIZE_CM) >= config.TILE_APPLY_MIN_DELTA_CM
         self.trace("kachel", gang=gap, kachel=tile, proben=len(self._tile_samples), schätzung=estimate, angewendet=applied)
@@ -351,6 +431,11 @@ class RealRobot(RobotInterface):
         self._front_fresh = front
 
     def forward(self, avoid: set[TileType]) -> MoveResult:
+        result = self._drive_forward(avoid)
+        self.echo_watch.moved()
+        return result
+
+    def _drive_forward(self, avoid: set[TileType]) -> MoveResult:
         values, front, source = self._start_values()
         if front is not None and front < config.WALL_THRESHOLD_CM:
             self.set_action("Wand vorne", f"{front:.1f} cm")
@@ -384,13 +469,12 @@ class RealRobot(RobotInterface):
         order = cycle(("front", "left", "front", "right"))
         corr, mode = 0.0, steering.mode
         bad, last_color_t = 0, 0.0
-        stall = StallWatch(self.clock)
+        stall = StallWatch(self._stall_clock)
 
         while True:
             self._check()
             herr = self._steer_heading()
             travelled = base + self._travelled(l0, r0)
-            l, r = self.encoders
             heading.track(travelled, self._eff(l0, r0))
 
             # Boden: schwarz/rot vor der Kachelmitte erkennen
@@ -431,7 +515,6 @@ class RealRobot(RobotInterface):
                     if grid is not None and not slipping:
                         slipping = self._front_slips(front_hist, travelled, cm)
                 else:
-                    l, r = self.encoders
                     heading.track(travelled, self._eff(l0, r0))
                     corr = steering.side(side, cm, travelled, self._eff(l0, r0), herr)
                     if steering.mode == "both":
@@ -446,6 +529,7 @@ class RealRobot(RobotInterface):
             touching = steering.sticking(travelled)
             if (touching or slipping) and tries < config.CONTACT_MAX_TRIES:
                 tries += 1
+                arrived = None                          # Messung der verworfenen Ankunft gilt nach dem Rückzug nicht mehr
                 self._float()
                 if touching:
                     name = "links" if touching == "left" else "rechts"
@@ -504,7 +588,7 @@ class RealRobot(RobotInterface):
                     steering.side(side, cm, base, (0.0, 0.0), herr)
                     self.trace("seite", seite=side, cm=cm, gefahren=base, **steering.values())
                 corr, mode = 0.0, steering.mode
-                stall = StallWatch(self.clock)
+                stall = StallWatch(self._stall_clock)
                 self.set_action("fährt vorwärts", f"{stop_text}, {STEER_TEXT[steering.mode]}")
                 continue
 
@@ -536,7 +620,6 @@ class RealRobot(RobotInterface):
                 self.trace("angekommen", gefahren=travelled, halt_bei=stop_at)
                 break
             speed = config.DRIVE_SPEED_DPS * self.speed_factor
-            l, r = self.encoders
             corr = steering.hold(travelled, self._eff(l0, r0), herr)
             self.trace("fahrt", gefahren=travelled, halt_bei=stop_at, rest=remaining, tempo=speed,
                        korrektur=corr, modus=steering.mode, links_dps=speed - corr,
@@ -551,7 +634,6 @@ class RealRobot(RobotInterface):
 
         self._float()
         self.corridor_cm = steering.corridor
-        l, r = self.encoders
         heading.track(base + self._travelled(l0, r0), self._eff(l0, r0))
         self.rear_free_cm = max(0.0, min(base + self._travelled(l0, r0), config.TILE_SIZE_CM))   # er kam von dort
         self.front_free_cm = None
@@ -596,6 +678,11 @@ class RealRobot(RobotInterface):
         return sign * config.CONTACT_ANGLE_DEG
 
     def backward(self) -> MoveResult:
+        result = self._drive_backward()
+        self.echo_watch.moved()
+        return result
+
+    def _drive_backward(self) -> MoveResult:
         """Eine Kachel rückwärts (Blickrichtung bleibt), nur auf eine besuchte Kachel (Farbsensor sitzt vorne).
 
         Vorzeichen (alles gegen die Fahrtrichtung `direction` = −1 geprüft, Rechnung im Kopf der Entscheidung 2026-11-11):
@@ -637,7 +724,7 @@ class RealRobot(RobotInterface):
         self.set_action("fährt rückwärts", f"{stop_text}, {STEER_TEXT[steering.mode]}")
         order = cycle(("front", "left", "front", "right"))
         corr, mode = 0.0, steering.mode
-        stall = StallWatch(self.clock)
+        stall = StallWatch(self._stall_clock)
 
         def distance() -> float:
             return base - self._travelled(l0, r0)       # gefahrene Strecke, positiv
@@ -696,7 +783,7 @@ class RealRobot(RobotInterface):
                     steering.side(side, cm, base, (0.0, 0.0))
                     self.trace("seite", seite=side, cm=cm, gefahren=base, richtung=-1, **steering.values())
                 corr, mode = 0.0, steering.mode
-                stall = StallWatch(self.clock)
+                stall = StallWatch(self._stall_clock)
                 self.set_action("fährt rückwärts", f"{stop_text}, {STEER_TEXT[steering.mode]}")
                 continue
 
@@ -784,9 +871,11 @@ class RealRobot(RobotInterface):
 
     def turn_left(self):
         self._turn(-1)
+        self.echo_watch.turned()
 
     def turn_right(self):
         self._turn(1)
+        self.echo_watch.turned()
 
     def wait(self, seconds: float):
         self._begin("wartet")
@@ -855,29 +944,42 @@ class RealRobot(RobotInterface):
 
     def _dps(self, left: float, right: float):
         self._powered = True
+        self._moved_since_yaw = True
         self.motors.set_dps(left, right)
 
     def _float(self):
         self._powered = False
         self.motors.float()
 
-    def _float_state(self):
-        self._powered = False
-
     def _gyro_tick(self):
         """Gyro abfragen (bei jedem Schleifendurchlauf, FIFO höchstens ca. 2 s alt). Fällt es aus, fährt er wie ohne Gyro weiter."""
         if self.gyro is None:
             return
-        self.yaw = self.gyro.poll(self._powered)
+        value = self.gyro.poll(self._powered)
+        if value == GAP:
+            self._gyro_gap()
+            value = None
+        self.yaw = value
         if self.yaw is None:
             if not self._yaw_lost:
                 self._yaw_lost = True
                 self.trace("gyro_ausfall")
         else:
             self._yaw_seen = self.yaw
+            self._moved_since_yaw = self._powered
             if self._yaw_lost:
                 self._yaw_lost = False
                 self.trace("gyro_zurück")
+
+    def _gyro_gap(self):
+        """Das Gyro hat Messungen verloren und sich selbst neu gestartet (FIFO übergelaufen, Sensor neu eingerichtet). Stand der
+        Roboter die ganze Lücke über, hat er sich nicht gedreht: die Sollrichtung gilt weiter. Liefen die Motoren, ist der Winkel
+        um eine unbekannte Drehung verschoben: Sollrichtung neu festlegen wie nach Lack of Progress (die jetzige Richtung gilt
+        als ausgerichtet, die nächste Schätzung aus den Seitenwänden setzt den Trimm ganz)."""
+        moved = self._moved_since_yaw or self._powered
+        self.trace("gyro_neustart", bewegt=moved, sollrichtung_neu=moved and self.heading_ref is not None)
+        if moved:
+            self.heading_ref, self.heading_trim, self._trim_set = None, 0.0, False
 
     def _ref(self) -> float | None:
         """Sollrichtung in Gyro-Grad (Richtung beim Start + Vielfache von 90 + Trimm aus den Seitenwänden); None ohne Gyro."""
@@ -930,7 +1032,8 @@ class RealRobot(RobotInterface):
         verworfene Lesungen hintereinander zusammen (Ketten von Hand bewegt), gilt der neue Wert mit angepasstem Versatz, die
         gezählte Strecke springt dann nicht. Nur die Fahrcode-Lesungen laufen hierüber; `poll_sensors` (Anzeige im Stand) nicht, es
         wird nicht aufgezeichnet und darf den Zustand des Filters nicht verändern."""
-        raw = tuple(self.motors.positions())
+        raw = self.motors.positions()
+        raw = self._wait_for_motors() if raw is None else tuple(raw)
         last = self._enc_last
         if last is not None and any(abs(raw[i] - last[i]) > config.ENC_JUMP_DEG for i in (0, 1)):
             bad = self._enc_bad
@@ -945,6 +1048,24 @@ class RealRobot(RobotInterface):
         self._enc_bad = []
         self._enc_last = raw
         return (raw[0] - self._enc_offset[0], raw[1] - self._enc_offset[1])
+
+    def _wait_for_motors(self) -> tuple[float, float]:
+        """Der BrickPi3 antwortet nicht (Motors baut die Verbindung selbst neu auf): an Ort und Stelle warten, bis er wieder Encoder
+        liefert, statt den Lauf abzubrechen. Taster und Zeitlimit wirken weiter (_check); die Wartezeit zählt nicht als Stillstand der
+        Ketten (_HoldClock), danach schickt die Fahrschleife ihre Drehzahlen wie vorher."""
+        t0 = self.clock.monotonic()
+        self._float()
+        self.trace("motoren_weg")
+        detail, self.detail = self.detail, "BrickPi3 antwortet nicht, wartet"
+        self.on_change()
+        while (raw := self.motors.positions()) is None:
+            self._check()
+            self.clock.sleep(config.HARDWARE_WAIT_S)
+        waited = self.clock.monotonic() - t0
+        self._held_s += waited
+        self.detail = detail
+        self.trace("motoren_zurück", gewartet=waited)
+        return tuple(raw)
 
     def _travelled(self, l0: float, r0: float) -> float:
         self.encoders = self._positions()
@@ -1030,6 +1151,11 @@ class RealRobot(RobotInterface):
             self.trace("gyro_rest_encoder", rest=deg)
             if abs(deg) < 1.0:
                 return
+        elif snap and self.heading_ref is not None:
+            # Gyro gerade nicht brauchbar (z.B. eine Lesung ohne Antwort), die Sollrichtung ist aber schon gesetzt: sie dreht trotzdem mit.
+            # Sonst steht sie nach dieser 90°-Drehung um 90° falsch, sobald das Gyro wieder Werte liefert (Lenkung nach Gyro und das
+            # Geradedrehen am Kachelende zielen dann in die alte Richtung, bis zu GYRO_FIX_MAX_DEG je Kachel).
+            self.heading_ref += deg
         self._rotate_encoder(deg)
 
     def _rotate_gyro(self, target: float) -> bool:
@@ -1045,7 +1171,7 @@ class RealRobot(RobotInterface):
                 break
             direction = 1 if err > 0 else -1
             l0, r0 = self._positions()
-            stall = StallWatch(self.clock)
+            stall = StallWatch(self._stall_clock)
             limit = abs(err) / 90 * config.MOTOR_DEG_PER_90 * 1.6 + 40   # Encoder als Sicherung, falls das Gyro nichts zählt
             lead = self.turn_lead
             if direction * (target - self.yaw) <= lead:
@@ -1086,7 +1212,7 @@ class RealRobot(RobotInterface):
         direction = 1 if deg > 0 else -1
         target = abs(deg) / 90 * config.MOTOR_DEG_PER_90
         l0, r0 = self._positions()
-        stall = StallWatch(self.clock)
+        stall = StallWatch(self._stall_clock)
         while True:
             self._check()
             self.encoders = self._positions()
@@ -1114,7 +1240,7 @@ class RealRobot(RobotInterface):
             self.front_free_cm = max(0.0, self.front_free_cm - cm)    # vorwärts verkleinert den freien Raum vorne
         direction = 1 if cm >= 0 else -1
         l0, r0 = self._positions()
-        stall = StallWatch(self.clock)
+        stall = StallWatch(self._stall_clock)
         while True:
             self._check()
             done = direction * self._travelled(l0, r0)

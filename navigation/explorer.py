@@ -4,10 +4,11 @@ from collections.abc import Callable
 
 import config
 from navigation.maze_map import Dir, MazeMap, Pos, TileType, step
-from navigation.pathfinding import estimate_time, follow, plan_path
+from navigation.pathfinding import TimeModel, action_kinds, follow, plan_path
 from navigation.robot_interface import MoveStatus, RobotInterface
 
 START: Pos = (0, 0)
+SIDE_NAMES = {"front": "vorne", "left": "links", "right": "rechts"}
 
 
 class Explorer:
@@ -33,12 +34,18 @@ class Explorer:
         self.events: deque[str] = deque(maxlen=50)
         self.stop_reason: str | None = None   # warum die Erkundung vorzeitig endete (None = alles erkundet)
         self.contradictions = 0         # Widersprüche zwischen Karte und Messung (Folge: die betroffenen Kacheln werden beim Wiederbesuch neu gemessen)
-        self.durations: dict[str, tuple[float, int]] = {}   # gemessene Dauer je Art ("F", "B", "T"): (Summe in s, Anzahl)
+        self.times = TimeModel()        # gelernte Dauer je Aktionsart (N, F, K, B, T), Streuung, Verlustzeit; siehe plan.md
         self.resense: set[Pos] = set()  # Kacheln, deren Wände beim nächsten Besuch neu gemessen werden (Widerspruch, Lack of Progress)
         self.traversed: set[tuple[Pos, Pos]] = set()        # Kanten, über die er gefahren ist (waren sicher offen)
         self.block_walls: list[tuple[Pos, Dir]] = []        # durch „Blockiert“ als Wand eingetragene Kanten (für die Freigabe, wenn kein Weg bleibt)
         self.relaxed: set[tuple[Pos, Pos]] = set()          # schon einmal wieder freigegebene Kanten (je Kante nur einmal)
         self.relocations = 0            # wie oft die Position über das Wandmuster korrigiert wurde
+        # Ausgefallene Ultraschallsensoren: `ignored` = widersprechen der Karte (US_MAP_MISSES mal „offen“ an einer sicheren Wand, während die
+        # anderen passen), ihre Messung zählt nicht; `down` = Seiten, die in der letzten Messung unbekannt waren (Roboter meldet den Sensor als
+        # ausgefallen oder er ist ignoriert): unbekannte Kanten misst er durch Drehen mit einem anderen Sensor nach (`_fill_unknown`).
+        self.ignored: set[str] = set()
+        self.down: set[str] = set()
+        self._misses: dict[str, int] = {}
 
     # --- Hauptablauf ----------------------------------------------------------
 
@@ -61,8 +68,15 @@ class Explorer:
         self.mode = "Lack of Progress"
         self._log(f"Lack of Progress, weiter bei {self.pos}")
 
+    def recover(self):
+        """Nach einem unerwarteten Fehler mitten in einer Aktion: Plan verwerfen, die jetzige Kachel beim Weiterfahren neu messen.
+        Danach `resume`."""
+        self.planned = []
+        self.resense.add(self.pos)
+        self._log(f"Fehler, weiter bei {self.pos}")
+
     def resume(self):
-        """Nach Lack of Progress weiterfahren."""
+        """Nach Lack of Progress (oder `recover`) weiterfahren."""
         self.mode = "erkunden"
         if START not in self.maze.visited:
             self._sense_start()
@@ -74,6 +88,7 @@ class Explorer:
     def _explore(self):
         self.stop_reason = None
         while True:
+            self._fill_unknown()
             targets = self._targets()
             if not targets:
                 if self._red_waiting():
@@ -92,9 +107,11 @@ class Explorer:
                 self.stop_reason = f"keine Grenzkachel erreichbar ({len(targets)} Ziele)"
                 break
             if not self._enough_time_for(actions):
-                self._log("Zeit wird knapp, fahre heim")
-                self.stop_reason = "Zeit knapp"
-                break
+                actions = self._alternative(targets)    # ein anderes Ziel, das noch hineinpasst (z.B. näher am Start)
+                if actions is None:
+                    self._log("Zeit wird knapp, fahre heim")
+                    self.stop_reason = "Zeit knapp"
+                    break
             self._execute(actions)
 
         self.mode = "heimfahren"
@@ -103,14 +120,11 @@ class Explorer:
             self.mode = "Exit-Signal"
             self._log(f"Am Start, blinke {config.EXIT_SIGNAL_S:g} s")
             self.robot.signal_exit()
+            aborted = self.stop_reason and self.stop_reason != "Zeit knapp"      # „Zeit knapp“ zählt nicht als Abbruch
+            self.mode = f"abgebrochen: {self.stop_reason}" if aborted else "fertig"
         else:
             self._log("Start nicht erreicht")
-        if self.pos != START:
             self.mode = "abgebrochen: Start nicht erreicht" + (f" ({self.stop_reason})" if self.stop_reason else "")
-        elif self.stop_reason and self.stop_reason != "Zeit knapp":
-            self.mode = f"abgebrochen: {self.stop_reason}"
-        else:
-            self.mode = "fertig"
         self.on_update()
 
     def _sense_start(self):
@@ -156,32 +170,85 @@ class Explorer:
             action = actions[i]
             self.planned = _tiles_ahead(states[i:])
             self.on_update()
-            if action == "L":
-                t0 = self.robot.time()
-                self.robot.turn_left()
-                self._measured("T", t0)
-                self.heading = self.heading.left()
-            elif action == "R":
-                t0 = self.robot.time()
-                self.robot.turn_right()
-                self._measured("T", t0)
-                self.heading = self.heading.right()
+            if action in ("L", "R"):
+                self._turn(action)
             elif not self._forward(backward=action == "B"):
                 break
             i += 1
+            if self.mode == "erkunden" and i < len(actions) and not self._enough_time_for(actions[i:], log=False):
+                self._log("Zeit wird knapp, Plan abgebrochen")    # `_explore` entscheidet neu (anderes Ziel oder heim)
+                break
         self.planned = []
         self.on_update()
 
+    def _turn(self, action: str):
+        """90° drehen ("L" oder "R") und die Blickrichtung nachführen."""
+        left = action == "L"
+        t0 = self.robot.time()
+        turn = self.robot.turn_left if left else self.robot.turn_right
+        turn()
+        self._measured("T", t0)
+        self.heading = self.heading.left() if left else self.heading.right()
+
+    def _fill_unknown(self):
+        """Ein Ultraschallsensor gilt als ausgefallen (oder widerspricht der Karte): Kanten der jetzigen Kachel, die deshalb unbekannt sind,
+        mit einem funktionierenden Sensor nachmessen. Er dreht sich so, dass möglichst viele unbekannte Kanten vor einem funktionierenden Sensor
+        liegen (bei Gleichstand die kürzere Drehung), misst und wiederholt das, bis nichts mehr zu holen ist. Nur wenn die Zeit für die Drehung
+        und den Heimweg reicht."""
+        for _ in range(3):
+            if not self.down or self.pos not in self.maze.visited:
+                return
+            unknown = {d for d in Dir if self.maze.wall(self.pos, d) is None}
+            turn = self._measure_turn(unknown)
+            if not turn or not self._enough_time_for(turn):
+                return
+            self.trace("nachmessen", position=self.pos, blick=self.heading.name, unbekannt=sorted(d.name for d in unknown),
+                       drehung="".join(turn), ausgefallen=sorted(self.down))
+            self._log(f"Ultraschall {', '.join(SIDE_NAMES[s] for s in sorted(self.down))} ausgefallen: "
+                      f"{'/'.join(sorted(d.name for d in unknown))} bei {self.pos} mit anderem Sensor nachmessen")
+            for action in turn:
+                self._turn(action)
+            self._sense_walls()
+            self.on_update()
+
+    def _measure_turn(self, unknown: set[Dir]) -> list[str] | None:
+        """Drehung ("R", "L" oder "RR"), nach der funktionierende Sensoren die meisten unbekannten Kanten sehen. None = keine hilft."""
+        working = [side for side in SIDE_NAMES if side not in self.down]
+        best, best_seen = None, 0
+        for turn in (["R"], ["L"], ["R", "R"]):
+            heading = self.heading
+            for action in turn:
+                heading = heading.left() if action == "L" else heading.right()
+            faces = {"front": heading, "left": heading.left(), "right": heading.right()}
+            seen = len({faces[side] for side in working} & unknown)
+            if seen > best_seen:
+                best, best_seen = turn, seen
+        return best
+
+    def _known_fast(self, pos: Pos, way: Dir) -> bool:
+        """Fährt er von `pos` in Richtung `way` vorwärts im schnellen Tempo? Ziel schon besucht, nicht neu zu messen, Kante nicht verdächtig, Gang breit genug.
+        (Ein Ort für die Fahrt und für die Zeitschätzung.)"""
+        target = step(pos, way)
+        return (config.KNOWN_SPEED_FACTOR > 1.0 and config.TILE_SIZE_CM - config.WALL_THICKNESS_CM >= config.STEP_TURN_GANG_CM
+                and target in self.maze.visited
+                and target not in self.resense and pos not in self.resense and not self.maze.blocked(pos, way))
+
     def _forward(self, backward: bool = False) -> bool:
         """Eine Kachel vorwärts, bei backward rückwärts (Blickrichtung bleibt, nur auf besuchte Kacheln geplant).
-        True = Plan weiter abfahren."""
+        True = Plan weiter abfahren. Die Zeit einer Aktion ohne Erfolg (blockiert, schwarz erkannt) zählt als Verlustzeit des Zeitmodells."""
+        t0 = self.robot.time()
+        self._move_ok = False
+        try:
+            return self._forward_step(backward, t0)
+        finally:
+            if not self._move_ok:
+                self.times.add_loss(self.robot.time() - t0)
+
+    def _forward_step(self, backward: bool, t0: float) -> bool:
         way = self.heading.back() if backward else self.heading
         target = step(self.pos, way)
         avoid = {TileType.BLACK} if self.enter_red else {TileType.BLACK, TileType.RED}
-        t0 = self.robot.time()
-        known = (not backward and config.KNOWN_SPEED_FACTOR > 1.0 and config.TILE_SIZE_CM - config.WALL_THICKNESS_CM >= config.STEP_TURN_GANG_CM
-                 and target in self.maze.visited
-                 and target not in self.resense and self.pos not in self.resense and not self.maze.blocked(self.pos, way))
+        known = not backward and self._known_fast(self.pos, way)
         self.robot.speed_factor = config.KNOWN_SPEED_FACTOR if known else 1.0     # bekannte Strecke: schneller (die Ziel-Kachel ist befahren)
         result = self.robot.backward() if backward else self.robot.forward(avoid)
         self.trace("ergebnis", ziel=target, status=result.status.name,
@@ -198,6 +265,7 @@ class Explorer:
                 if known_open:
                     self._log(f"Wand gemessen bei {self.pos} nach {way.name}, Karte sagte offen")
                 if self._check_tile():
+                    self._arrived()             # korrigierte Kachel kann blau oder Checkpoint sein
                     return False
             # Bekannt offene Kante, Zielkachel besucht (er ist dort schon durchgefahren): erst beim zweiten Mal Wand,
             # sonst könnte ein einmaliges Verkeilen den einzigen Heimweg abschneiden.
@@ -223,6 +291,7 @@ class Explorer:
         self.traversed.add(self.maze.edge(self.pos, way))
         self.pos = target
         is_new = target not in self.maze.visited
+        kind = "B" if backward else "N" if is_new else "K" if known else "F"     # Aktionsart für das Zeitmodell
         if is_new:
             floor = result.floor or self.robot.read_floor()
             self.maze.mark_visited(target, floor)
@@ -230,33 +299,40 @@ class Explorer:
             if floor is TileType.SILVER:
                 self._log(f"Checkpoint bei {target}")
         elif self._check_tile():
-            self._measured("B" if backward else "F", t0)
+            self._measure_move(kind, t0)
+            self._arrived()                     # auf der korrigierten Kachel (kann blau oder Checkpoint sein)
             return False                        # Position über das Wandmuster korrigiert: neu planen
-        self._measured("B" if backward else "F", t0)    # ohne das Blau-Warten (estimate_time rechnet es getrennt)
-        if self.maze.kind(target) is TileType.SILVER:
-            self.last_checkpoint = target
-            self.checkpoint_heading = self.heading
-        if self.maze.kind(target) is TileType.BLUE:
-            self._log(f"Blaue Kachel bei {target}, warte {config.BLUE_WAIT_S:g} s")
-            self.robot.wait(config.BLUE_WAIT_S)
+        self._measure_move(kind, t0)            # ohne das Blau-Warten (die Schätzung rechnet es getrennt)
+        self._arrived()
         return not is_new
+
+    def _arrived(self):
+        """Angekommen auf self.pos (auch nach einer Positionskorrektur): Checkpoint merken, auf Blau warten."""
+        kind = self.maze.kind(self.pos)
+        if kind is TileType.SILVER:
+            self.last_checkpoint = self.pos
+            self.checkpoint_heading = self.heading
+        elif kind is TileType.BLUE:
+            self._log(f"Blaue Kachel bei {self.pos}, warte {config.BLUE_WAIT_S:g} s")
+            self.robot.wait(config.BLUE_WAIT_S)
 
     # --- Hilfsfunktionen ------------------------------------------------------
 
     def _sides(self) -> dict[str, Dir]:
         return {"front": self.heading, "left": self.heading.left(), "right": self.heading.right()}
 
-    def _mismatches(self, pos: Pos, measured: dict[str, bool]) -> tuple[int, int]:
-        """(Widersprüche, bekannte Kanten) zwischen der Messung und der Karte an `pos` (nur Kanten mit bekanntem Wert zählen)."""
+    def _mismatches(self, pos: Pos, measured: dict[str, bool | None]) -> tuple[int, int]:
+        """(Widersprüche, bekannte Kanten) zwischen der Messung und der Karte an `pos` (nur Kanten mit bekanntem Wert und gemessene
+        Seiten zählen; None = Sensor ausgefallen)."""
         known = bad = 0
         for side, d in self._sides().items():
             value = self.maze.wall(pos, d)
-            if value is not None:
+            if value is not None and measured.get(side) is not None:
                 known += 1
                 bad += value != measured[side]
         return bad, known
 
-    def _locate(self, measured: dict[str, bool]) -> Pos | None:
+    def _locate(self, measured: dict[str, bool | None]) -> Pos | None:
         """Besuchte Kachel in der Nähe (höchstens LOCATE_RADIUS Kacheln entfernt), deren bekannte Wände alle zur Messung passen
         (mindestens LOCATE_MIN_EDGES bekannte Kanten). Mehrere passende Kacheln (z.B. gleiche Gänge) oder keine: None."""
         found = []
@@ -273,7 +349,7 @@ class Explorer:
         """Wände der aktuellen Kachel messen und mit der Karte abgleichen. Widersprechen mindestens LOCATE_MISMATCH bekannte Kanten
         und passt das Muster zu genau einer besuchten Nachbarkachel, war die Position falsch (Fehler der Wegstrecke): Position
         korrigieren. Sonst die Messung als Stimmen eintragen. True = Position korrigiert (neu planen)."""
-        measured = self.robot.read_walls()
+        measured = self._read_walls()
         bad, known = self._mismatches(self.pos, measured)
         cand = None
         if bad >= config.LOCATE_MISMATCH:
@@ -303,11 +379,55 @@ class Explorer:
                 freed = True
         return freed
 
-    def _sense_walls(self, measured: dict[str, bool] | None = None):
-        """Jede Messung ist eine Stimme für die Kante (Wand +1, offen -1, auch bei schon bekannten Kanten): ein einzelner
-        Messfehler kippt nichts, wiederholte Gegenstimmen korrigieren die Karte."""
+    def _read_walls(self) -> dict[str, bool | None]:
+        """Wände messen. None = unbekannt: der Roboter meldet den Sensor als ausgefallen (lange kein Echo) oder der Sensor widerspricht
+        der Karte (`_trusted`). Merkt sich in `down`, welche Seiten unbekannt waren."""
+        measured = self._trusted(self.robot.read_walls())
+        self.down = {side for side, value in measured.items() if value is None}
+        return measured
+
+    def _trusted(self, raw: dict[str, bool | None]) -> dict[str, bool | None]:
+        """Messung gegen die Karte prüfen, je Sensor: meldet er „offen“, wo die Karte eine sichere Wand kennt (mindestens WALL_VOTE_HARD − 1
+        Stimmen, nicht durch „Blockiert“ gesetzt), während alle anderen Sensoren mit bekannter Kante zur Karte passen (die Position stimmt also),
+        zählt das als Widerspruch dieses Sensors. US_MAP_MISSES Widersprüche hintereinander: der Sensor wird ignoriert (Seite None), bis er wieder
+        eine Wand meldet, wo die Karte eine sichere kennt. Eine passende Messung setzt die Zählung zurück."""
         sides = self._sides()
-        for side, present in (measured or self.robot.read_walls()).items():
+        known = {side: self.maze.wall(self.pos, d) for side, d in sides.items()}
+        blocked = {self.maze.edge(p, d) for p, d in self.block_walls}
+        for side, value in raw.items():
+            if value is None:
+                continue
+            d = sides[side]
+            sure = (self.maze.votes(self.pos, d) >= config.WALL_VOTE_HARD - 1
+                    and self.maze.edge(self.pos, d) not in blocked)
+            if side in self.ignored:
+                if value and sure:
+                    self.ignored.discard(side)
+                    self._misses[side] = 0
+                    self.trace("sensor_zurück", seite=side, position=self.pos, blick=self.heading.name)
+                    self._log(f"Ultraschall {SIDE_NAMES[side]} passt wieder zur Karte, zählt wieder")
+                continue
+            if known[side] is None:
+                continue
+            others = [(known[o], v) for o, v in raw.items()
+                      if o != side and v is not None and o not in self.ignored and known[o] is not None]
+            if not value and sure and others and all(k == v for k, v in others):
+                self._misses[side] = self._misses.get(side, 0) + 1
+                self.trace("sensor_widerspruch", seite=side, position=self.pos, blick=self.heading.name, folge=self._misses[side])
+                if self._misses[side] >= config.US_MAP_MISSES:
+                    self.ignored.add(side)
+                    self._log(f"Ultraschall {SIDE_NAMES[side]} meldet {self._misses[side]}× offen an sicheren Wänden, wird ignoriert")
+            elif value == known[side]:
+                self._misses[side] = 0
+        return {side: None if side in self.ignored else value for side, value in raw.items()}
+
+    def _sense_walls(self, measured: dict[str, bool | None] | None = None):
+        """Jede Messung ist eine Stimme für die Kante (Wand +1, offen -1, auch bei schon bekannten Kanten): ein einzelner
+        Messfehler kippt nichts, wiederholte Gegenstimmen korrigieren die Karte. Unbekannte Seiten (None, Sensor ausgefallen) zählen nicht."""
+        sides = self._sides()
+        for side, present in (measured or self._read_walls()).items():
+            if present is None:
+                continue
             d = sides[side]
             if self.maze.wall(self.pos, d) not in (None, present):
                 self._contradiction(self.pos, step(self.pos, d))
@@ -324,38 +444,76 @@ class Explorer:
             self._log(f"Wand bei {pos} nach {d.name} korrigiert: jetzt {'Wand' if present else 'offen'}")
 
     def _measured(self, kind: str, t0: float):
-        """Dauer einer Aktion merken (laufender Mittelwert je Art)."""
-        total, count = self.durations.get(kind, (0.0, 0))
-        self.durations[kind] = (total + self.robot.time() - t0, count + 1)
+        """Dauer einer erfolgreichen Aktion in das Zeitmodell (Aktionsart `kind`: N, F, K, B, T)."""
+        self.times.add(kind, self.robot.time() - t0)
+
+    def _measure_move(self, kind: str, t0: float):
+        self._move_ok = True
+        self._measured(kind, t0)
 
     def _times(self) -> dict[str, float]:
-        """Dauer je Art für die Schätzung: das Größere aus config und dem gemessenen Mittel (ab TIME_LEARN_MIN Messungen)."""
-        defaults = {"F": config.MOVE_TIME_S, "B": config.MOVE_BACK_TIME_S, "T": config.TURN_TIME_S}
-        times = {}
-        for kind, default in defaults.items():
-            total, count = self.durations.get(kind, (0.0, 0))
-            times[kind] = max(default, total / count) if count >= config.TIME_LEARN_MIN else default
-        return times
+        """Erwartete Dauer je Art für die Schätzung (aus dem Lauf gelernt, zum Startwert aus config geschrumpft)."""
+        return self.times.means()
 
     def _measured_means(self) -> dict[str, float | None]:
-        return {k: (self.durations[k][0] / self.durations[k][1] if k in self.durations else None) for k in ("F", "B", "T")}
+        return self.times.measured()
 
-    def _enough_time_for(self, actions: list[str]) -> bool:
-        """Reicht die Zeit, um zur Grenzkachel, von dort heim und für das Exit-Signal?"""
+    def _time_check(self, actions: list[str]) -> dict | None:
+        """Rechnung für „reicht die Zeit?“: zur Grenzkachel (`actions`), von dort heim, Exit-Signal, Puffer. None = vom Ziel ist kein Heimweg bekannt
+        (dann: Hinweg zurück und Heimweg von hier, ist auch der unbekannt: keine Rechnung möglich).
+        Puffer = Mindestpuffer + z · Streuung (`TimeModel.estimate`): wächst mit der Unsicherheit der gelernten Zeiten und der Länge des Wegs."""
         end_pos, end_heading = follow(self.pos, self.heading, actions)[-1]
         home = plan_path(self.maze, end_pos, end_heading, {START})
-        if home is None:
-            self.trace("zeit", heimweg=None, reicht=True)
-            return True
-        times = self._times()
-        there = estimate_time(self.maze, self.pos, self.heading, actions, times)
-        back = estimate_time(self.maze, end_pos, end_heading, home, times)
+        there_kinds = action_kinds(self.maze, self.pos, self.heading, actions, self._known_fast)
+        if home is not None:
+            back_kinds = action_kinds(self.maze, end_pos, end_heading, home, self._known_fast)
+        else:
+            # kein Heimweg vom Ziel bekannt: den Hinweg zurück rechnen (so wie er gekommen ist) und den Heimweg von jetzt
+            here = plan_path(self.maze, self.pos, self.heading, {START})
+            if here is None:
+                return None
+            home = here
+            back_kinds = [k for k in there_kinds if k != "W"] + action_kinds(self.maze, self.pos, self.heading, here, self._known_fast)
+        there, sigma_there, loss_there = self.times.estimate(there_kinds)
+        back, sigma_back, loss_back = self.times.estimate(back_kinds)
+        _, sigma, _ = self.times.estimate(there_kinds + back_kinds)
         now = self.robot.time()
-        enough = now + there + back + config.EXIT_SIGNAL_S + config.TIME_MARGIN_S <= self.time_limit_s
-        self.trace("zeit", jetzt=now, hin=there, heimweg="".join(home), heim=back, exit=config.EXIT_SIGNAL_S,
-                   reserve=config.TIME_MARGIN_S, grenze=self.time_limit_s, reicht=enough,
-                   gemessen=self._measured_means())
-        return enough
+        reserve = config.TIME_MARGIN_S + config.TIME_SAFETY_Z * sigma
+        return {"jetzt": now, "hin": there, "heimweg": "".join(home), "heim": back, "exit": config.EXIT_SIGNAL_S, "puffer": reserve,
+                "sigma": sigma, "zuschlag": loss_there + loss_back, "grenze": self.time_limit_s,
+                "reicht": now + there + back + config.EXIT_SIGNAL_S + reserve <= self.time_limit_s,
+                "arten": {k: round(v, 2) for k, v in self.times.means().items()}, "gemessen": self._measured_means()}
+
+    def _enough_time_for(self, actions: list[str], log: bool = True) -> bool:
+        """Reicht die Zeit, um zur Grenzkachel, von dort heim und für das Exit-Signal? (`log`: Rechnung in die Aufzeichnung)"""
+        check = self._time_check(actions)
+        if check is None:
+            if log:
+                self.trace("zeit", heimweg=None, reicht=True)
+            return True
+        if log:
+            self.trace("zeit", **check)
+        return check["reicht"]
+
+    def _alternative(self, targets: set[Pos]) -> list[str] | None:
+        """Das nächste Ziel passt zeitlich nicht mehr: andere Grenzkacheln einzeln prüfen (nach Entfernung, höchstens TIME_ALT_MAX). Gewählt wird das,
+        das noch hineinpasst und die kleinste Summe aus Hin- und Heimweg hat. None = keines passt, dann geht es heim."""
+        best, best_total = None, float("inf")
+        ordered = sorted(targets, key=lambda t: abs(t[0] - self.pos[0]) + abs(t[1] - self.pos[1]))[:config.TIME_ALT_MAX]
+        for target in ordered:
+            actions = plan_path(self.maze, self.pos, self.heading, {target})
+            if actions is None:
+                continue
+            check = self._time_check(actions)
+            if check is None or not check["reicht"]:
+                continue
+            if check["hin"] + check["heim"] < best_total:
+                best, best_total = actions, check["hin"] + check["heim"]
+        self.trace("alternative", position=self.pos, geprueft=len(ordered), aktionen="".join(best) if best else None,
+                   summe=best_total if best else None)
+        if best:
+            self._log("Zeit wird knapp: nähere Grenzkachel statt der nächsten")
+        return best
 
     def _log(self, text: str):
         self.events.append(f"{_clock(self.robot.time())}  {text}")

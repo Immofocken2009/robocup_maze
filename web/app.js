@@ -39,5 +39,5 @@ net.init();
 settings.init();
 let savedView = null;
 try { savedView = localStorage.getItem("view"); } catch (_) { /* egal */ }
-showView(savedView in VIEWS ? savedView : "robot");
+showView(savedView !== null && Object.hasOwn(VIEWS, savedView) ? savedView : "robot");
 connect();

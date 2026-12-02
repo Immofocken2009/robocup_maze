@@ -50,9 +50,11 @@ def distance(robot: RealRobot):
 
 
 def turn(robot: RealRobot):
+    """Rein nach Encoder drehen: `turn_right()` würde vorher zentrieren (misst Wände, setzt evtl. zurück), bei kleinem Gang eine
+    Stufendrehung fahren und mit Gyro nach dem Gyro drehen; all das verfälscht das Einmessen von MOTOR_DEG_PER_90."""
     input("Blickrichtung merken, Enter = 4 × 90° nach rechts drehen ")
     for _ in range(4):
-        robot.turn_right()
+        robot._rotate_encoder(90)
         time.sleep(0.3)
     measured = ask_number("Um wie viel Grad hat er sich insgesamt gedreht (genau eine Runde = 360)? ")
     value = config.MOTOR_DEG_PER_90 * 360 / measured

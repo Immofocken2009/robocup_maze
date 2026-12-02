@@ -45,19 +45,26 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
     await ws.prepare(request)
     request.app["sockets"].add(ws)
 
-    queue: asyncio.Queue = asyncio.Queue()
+    queue = session.new_queue()
     for msg in (session.settings_msg(), session.world_msg(), session.last_state,
                 session.control_msg(), relay.link_msg()):
         if msg:
             queue.put_nowait(json.dumps(msg))
     if relay.last:
         queue.put_nowait(relay.last)
-    session.queues.add(queue)
     relay.sync_viewers()
 
     async def writer():
-        while True:
-            await ws.send_str(await queue.get())
+        """Nachrichten an diesen Browser senden. Bricht das Senden ab (Verbindung weg) oder kommt der Browser nicht nach (None),
+        wird die Verbindung geschlossen: dann endet auch das Lesen unten und die Warteschlange wird entfernt (wuchs vorher weiter)."""
+        try:
+            while (data := await queue.get()) is not None:
+                await ws.send_str(data)
+        except Exception as e:                  # CancelledError (Verbindung zu Ende) ist keine Exception und geht durch
+            log.info("Senden an einen Browser abgebrochen (%s), Verbindung wird geschlossen", e)
+        session.queues.discard(queue)
+        relay.sync_viewers()
+        await ws.close()
 
     writer_task = asyncio.create_task(writer())
     try:

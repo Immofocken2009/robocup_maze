@@ -18,6 +18,7 @@ from hardware.color_sensor import load_calibration as load_color_calibration
 from hardware.ultrasonic import Ultrasonic, load_calibration
 import tools.calibrate_color as calibrate_color
 from tools.calibrate_color import saved_colors
+from navigation.maze_map import TileType
 from tools.calibrate_ultrasonic import fit_line
 from tests.fakes import FakeBrickPi3
 
@@ -49,6 +50,154 @@ class MotorsFloatTest(unittest.TestCase):
         with self.assertLogs("motors", "WARNING"):
             motors.float()
         self.assertEqual(len(motors.bp.sent), config.MOTOR_FLOAT_TRIES)
+
+
+class MotorsReconnectTest(unittest.TestCase):
+    """Fehler am BrickPi3 bleiben in Motors: None statt Ausnahme, Verbindung wird selbst neu aufgebaut (seit 2026-12-02)."""
+
+    def setUp(self):
+        FakeBrickPi3.lose = FakeBrickPi3.absent = 0
+        for patch in (mock.patch.object(hardware.motors, "brickpi3", types.SimpleNamespace(BrickPi3=FakeBrickPi3)),
+                      mock.patch.object(config, "MOTOR_RETRY_S", 0.0)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def expected(self):
+        return tuple(100 * getattr(FakeBrickPi3, f"PORT_{config.MOTOR_PORTS[s]}") * config.MOTOR_DIRECTION[s] for s in ("left", "right"))
+
+    def test_single_error_is_retried(self):
+        motors = Motors()
+        motors.bp.fail = 1
+        self.assertEqual(motors.positions(), self.expected())
+        self.assertEqual(motors.errors, 1)
+
+    def test_lasting_errors_give_none_then_reconnect(self):
+        motors = Motors()
+        first = motors.bp
+        first.fail = 99
+        for _ in range(config.MOTOR_FAIL_RECONNECT):
+            self.assertIsNone(motors.positions())
+        self.assertIsNone(motors.bp)                     # Verbindung verworfen
+        self.assertTrue(motors.fault)
+        motors.set_dps(100, 100)                        # baut neu auf (neues Objekt), keine Ausnahme
+        self.assertIsNot(motors.bp, first)
+        self.assertEqual(motors.positions(), self.expected())
+        self.assertEqual((motors.fault, motors.restarts), ("", 1))
+
+    def test_absent_at_start_connects_later(self):
+        FakeBrickPi3.absent = 99
+        motors = Motors()                               # kein Fehler beim Anlegen
+        self.assertIsNone(motors.bp)
+        self.assertIsNone(motors.positions())           # weitere Versuche scheitern noch
+        self.assertIsNone(motors.battery())
+        self.assertEqual(motors.power(), (None, None))
+        FakeBrickPi3.absent = 0                         # BrickPi3 antwortet wieder
+        motors.float()                                  # verbindet und schaltet stromlos
+        self.assertEqual(motors.battery(), 8.0)
+        self.assertIsNotNone(motors.bp)
+        self.assertEqual(motors.positions(), self.expected())
+
+    def test_reconnect_is_rate_limited(self):
+        FakeBrickPi3.absent = 99
+        with mock.patch.object(config, "MOTOR_RETRY_S", 60.0):
+            motors = Motors()
+            left = FakeBrickPi3.absent
+            for _ in range(10):
+                motors.positions()
+            self.assertEqual(FakeBrickPi3.absent, left)  # in der Sperrzeit kein neuer Versuch
+        FakeBrickPi3.absent = 0
+
+    def test_missing_library_is_an_error(self):
+        with mock.patch.object(hardware.motors, "brickpi3", None):
+            with self.assertRaises(RuntimeError):
+                Motors()
+
+
+class FakeColorBus:
+    """TCS34725 an I2C: `alive` False = keine Antwort; `data` = R, G, B, C der nächsten Messung."""
+
+    def __init__(self):
+        self.alive = True
+        self.data = (100, 120, 90, 400)
+        self.writes = []
+
+    def _check(self):
+        if not self.alive:
+            raise OSError("kein ACK")
+
+    def read_byte_data(self, addr, reg):
+        self._check()
+        return 0x44 if reg & 0x1F == 0x12 else 0
+
+    def write_byte_data(self, addr, reg, value):
+        self._check()
+        self.writes.append((reg & 0x1F, value))
+
+    def read_i2c_block_data(self, addr, reg, n):
+        self._check()
+        r, g, b, c = self.data
+        return [v for x in (c, r, g, b) for v in (x & 0xFF, x >> 8)]
+
+    def close(self):
+        pass
+
+
+class ColorSensorReconnectTest(unittest.TestCase):
+    """Fehler am Farbsensor bleiben in ColorSensor: None statt Ausnahme, neu einrichten ohne zu warten (seit 2026-12-02)."""
+
+    def setUp(self):
+        import hardware.color_sensor as color_mod
+        self.bus = FakeColorBus()
+        self.clock = types.SimpleNamespace(t=100.0)
+        self.clock.monotonic = lambda: self.clock.t
+        self.clock.sleep = lambda s: setattr(self.clock, "t", self.clock.t + s)
+        for patch in (mock.patch.object(color_mod, "SMBus", lambda n: self.bus), mock.patch.object(color_mod, "time", self.clock),
+                      mock.patch.object(config, "COLOR_RETRY_S", 1.0)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        from hardware.color_sensor import ColorSensor
+        self.make = lambda: ColorSensor(Path("/nicht/da.json"))
+
+    def test_reads_normally(self):
+        sensor = self.make()
+        self.assertEqual(sensor.read_raw(), self.bus.data)
+        self.assertEqual(sensor.fault, "")
+
+    def test_error_gives_none_and_sets_up_again(self):
+        sensor = self.make()
+        self.bus.alive = False
+        self.assertIsNone(sensor.read_raw())
+        self.assertTrue(sensor.fault.startswith("keine Antwort"))
+        self.assertIsNone(sensor.read_raw())             # sofortiger Versuch scheitert, danach erst nach COLOR_RETRY_S
+        self.bus.alive = True
+        self.assertIsNone(sensor.read_raw())             # noch in der Sperrzeit
+        self.clock.t += config.COLOR_RETRY_S
+        self.assertIsNone(sensor.read_raw())             # eingerichtet, erste Messung noch nicht fertig (ohne zu warten)
+        self.clock.t += sensor.integration_s + 0.01
+        self.assertEqual(sensor.read_raw(), self.bus.data)
+        self.assertEqual((sensor.fault, sensor.restarts), ("", 1))
+        self.assertEqual(sensor.read_tile(), TileType.NORMAL)
+
+    def test_all_zero_means_reset_sensor(self):
+        sensor = self.make()
+        self.bus.data = (0, 0, 0, 0)
+        self.bus.writes.clear()
+        self.assertIsNone(sensor.read_raw())
+        self.assertIsNone(sensor.read_raw())             # gleich neu eingerichtet, Messung noch nicht fertig
+        self.assertIn((0x00, 0x03), self.bus.writes)     # PON | AEN
+        self.assertIsNone(sensor.read_color())
+
+    def test_absent_at_start(self):
+        self.bus.alive = False
+        sensor = self.make()                             # kein Fehler beim Anlegen
+        self.assertIsNone(sensor.read_raw())
+        self.assertTrue(sensor.fault)
+
+    def test_missing_library_has_clear_message(self):
+        import hardware.color_sensor as color_mod
+        with mock.patch.object(color_mod, "SMBus", None):
+            with self.assertRaisesRegex(RuntimeError, "smbus2"):
+                self.make()
 
 
 class UltrasonicCalibrationTest(unittest.TestCase):
@@ -90,6 +239,107 @@ class UltrasonicCalibrationTest(unittest.TestCase):
 
     def test_without_file_no_warning(self):
         self.assertEqual(load_calibration(None), (None, None))
+
+    def test_calibrated_value_never_negative(self):
+        """Durchsicht 2026-12-02: Faktor · gemessen + Versatz wurde bei negativem Versatz und sehr kleinem Rohwert negativ."""
+        data = {side: {"factor": 1.0, "offset": -1.0} for side in ("front", "left", "right")}
+        self.path.write_text(json.dumps(data))
+        callbacks = {}
+
+        def write(chip, pin, level):            # Trigger los: Echo kommt sofort, Pulsbreite width_ns
+            if level == 0:
+                echo = config.US_PINS["front"]["echo"]
+                callbacks[echo](chip, echo, 1, 0)
+                callbacks[echo](chip, echo, 0, fake.width_ns)
+
+        fake = types.SimpleNamespace(
+            BOTH_EDGES=3, width_ns=0, gpiochip_open=lambda n: 0, gpio_claim_output=lambda *a: None,
+            gpio_claim_alert=lambda *a: None, gpio_write=write,
+            callback=lambda chip, pin, edge, func: callbacks.__setitem__(pin, func) or types.SimpleNamespace(cancel=lambda: None))
+        with mock.patch("hardware.ultrasonic.lgpio", fake):
+            us = Ultrasonic(self.path)
+            cm_per_ns = config.SPEED_OF_SOUND_M_S / 2 * 100 / 1e9
+            fake.width_ns = round(0.5 / cm_per_ns)          # roh 0,5 cm, Versatz -1 cm
+            self.assertEqual(us.measure("front"), 0.0)
+            fake.width_ns = round(10.0 / cm_per_ns)
+            self.assertAlmostEqual(us.measure("front"), 9.0, places=2)
+
+
+class MotorToolTest(unittest.TestCase):
+    def test_turn_measurement_rotates_by_encoder_only(self):
+        """Durchsicht 2026-12-02: `drehen` zentrierte vor jeder Drehung (turn_right) und verfälschte so MOTOR_DEG_PER_90."""
+        from tools import test_motors
+        robot = mock.Mock()
+        with mock.patch("builtins.input", return_value=""), mock.patch.object(test_motors, "ask_number", return_value=360.0), \
+                mock.patch.object(test_motors.time, "sleep"), mock.patch("builtins.print"):
+            test_motors.turn(robot)
+        self.assertEqual(robot._rotate_encoder.call_args_list, [mock.call(90)] * 4)
+        robot.turn_right.assert_not_called()
+
+
+class UltrasonicReconnectTest(unittest.TestCase):
+    """GPIO-Fehler bleiben in Ultrasonic: None wie kein Echo, Pins gedrosselt neu einrichten (seit 2026-12-02)."""
+
+    def setUp(self):
+        self.callbacks, self.broken, self.opened = {}, {"open": False, "write": False}, []
+        tick = iter(range(10 ** 9))
+        self.clock = types.SimpleNamespace(t=100.0, perf_counter=lambda: next(tick) * 1e-5)
+        self.clock.monotonic = lambda: self.clock.t
+        self.clock.sleep = lambda s: setattr(self.clock, "t", self.clock.t + s)
+
+        def gpiochip_open(n):
+            if self.broken["open"]:
+                raise OSError("kein gpiochip")
+            self.opened.append(n)
+            return len(self.opened)
+
+        def write(chip, pin, level):            # Trigger los: Echo kommt sofort, 20 cm
+            if self.broken["write"]:
+                raise RuntimeError("bad handle")
+            if level == 0:
+                for side, pins in config.US_PINS.items():
+                    if pins["trigger"] == pin:
+                        echo = pins["echo"]
+                        self.callbacks[echo](chip, echo, 1, 0)
+                        self.callbacks[echo](chip, echo, 0, round(20.0 / (config.SPEED_OF_SOUND_M_S / 2 * 100 / 1e9)))
+
+        fake = types.SimpleNamespace(
+            BOTH_EDGES=3, gpiochip_open=gpiochip_open, gpiochip_close=lambda chip: None, gpio_claim_output=lambda *a: None,
+            gpio_claim_alert=lambda *a: None, gpio_write=write,
+            callback=lambda chip, pin, edge, func: self.callbacks.__setitem__(pin, func) or types.SimpleNamespace(cancel=lambda: None))
+        for patch in (mock.patch("hardware.ultrasonic.lgpio", fake), mock.patch("hardware.ultrasonic.time", self.clock)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_gpio_error_gives_none_and_sets_up_again(self):
+        us = Ultrasonic(None)
+        self.assertAlmostEqual(us.measure("left"), 20.0, places=1)
+        self.broken["write"] = True
+        self.assertIsNone(us.measure("left"))
+        self.assertIn("GPIO-Fehler", us.fault)
+        self.broken["write"] = False
+        self.assertAlmostEqual(us.measure("left"), 20.0, places=1)     # gleich neu eingerichtet
+        self.assertEqual((us.fault, us.restarts, len(self.opened)), ("", 1, 2))
+
+    def test_absent_at_start_and_rate_limited(self):
+        self.broken["open"] = True
+        us = Ultrasonic(None)                   # kein Fehler beim Anlegen
+        self.assertTrue(us.fault)
+        start = self.clock.t
+        self.assertEqual(us.read_all(1), {"front": None, "left": None, "right": None})
+        self.assertGreater(self.clock.t - start, 2 * config.US_CYCLE_S - 1e-9)   # Takt bleibt, kein Hämmern
+        self.broken["open"] = False
+        while self.clock.t < start + config.US_RETRY_S - config.US_CYCLE_S:
+            self.assertIsNone(us.measure("front"))                       # Sperrzeit
+        self.assertEqual(self.opened, [])
+        self.clock.t = start + config.US_RETRY_S
+        self.assertAlmostEqual(us.measure("front"), 20.0, places=1)
+        self.assertEqual((us.fault, us.restarts), ("", 1))
+
+    def test_missing_library_has_clear_message(self):
+        with mock.patch("hardware.ultrasonic.lgpio", None):
+            with self.assertRaisesRegex(RuntimeError, "lgpio"):
+                Ultrasonic(None)
 
 
 class ColorCalibrationTest(unittest.TestCase):

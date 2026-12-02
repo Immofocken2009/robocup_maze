@@ -21,6 +21,8 @@ PUBLISH_S = 0.05    # Fahrphysik: höchstens so oft (Echtzeit) den Zustand an di
 
 log = logging.getLogger("web")
 
+QUEUE_MAX = 500     # Nachrichten, die je Browser warten dürfen; ist die Warteschlange voll, kommt der Browser nicht nach (hängt)
+
 
 class SimSession:
     def __init__(self, loop: asyncio.AbstractEventLoop):
@@ -101,8 +103,9 @@ class SimSession:
         self.saved = saved
         self.notes = notes or []
         self.world = SimWorld.from_dict(data, name)
-        self.reachable = len(self.world.reachable_tiles())
-        self.floating = len(self.world.reachable_tiles() - self.world.linear_tiles())
+        reachable = self.world.reachable_tiles()
+        self.reachable = len(reachable)
+        self.floating = len(reachable - self.world.linear_tiles())
         self.send_all(self.world_msg())
         self._new_run()
 
@@ -236,15 +239,35 @@ class SimSession:
     def send_all(self, msg: dict):
         self.send_text(json.dumps(msg))
 
+    def new_queue(self) -> asyncio.Queue:
+        """Warteschlange für einen neuen Browser (begrenzt auf QUEUE_MAX)."""
+        q: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_MAX)
+        self.queues.add(q)
+        return q
+
     def send_text(self, data: str):
-        for q in self.queues:
-            q.put_nowait(data)
+        for q in list(self.queues):
+            if q.full():
+                self.drop(q)
+            else:
+                q.put_nowait(data)
 
     def send_cam(self, data: str):
         """Kamerabild: nur an Browser, die nachkommen (sonst wächst die Warteschlange eines langsamen Browsers ohne Ende)."""
         for q in self.queues:
             if q.qsize() < 4:
                 q.put_nowait(data)
+
+    def drop(self, q: asyncio.Queue):
+        """Browser kommt nicht nach (QUEUE_MAX Nachrichten warten): keine Nachrichten mehr an ihn, sein Sender schließt die Verbindung
+        (None am Ende der Warteschlange), der Browser verbindet sich neu und bekommt den ganzen Stand."""
+        self.queues.discard(q)
+        log.warning("Ein Browser kommt nicht nach (%d Nachrichten warten), Verbindung wird geschlossen", q.qsize())
+        try:
+            q.get_nowait()                      # Platz für das Schlusszeichen
+        except asyncio.QueueEmpty:
+            pass
+        q.put_nowait(None)
 
 
 class RobotRelay:

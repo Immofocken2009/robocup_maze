@@ -2,7 +2,7 @@ import unittest
 
 import config
 from navigation.maze_map import Dir, MazeMap, TileType
-from navigation.pathfinding import estimate_time, plan_path
+from navigation.pathfinding import TimeModel, action_kinds, estimate_time, plan_path
 
 
 def corridor(length: int) -> MazeMap:
@@ -139,6 +139,95 @@ class PlanPathTest(unittest.TestCase):
         m = corridor(2)
         expected = 2 * config.MOVE_TIME_S + 2 * config.TURN_TIME_S
         self.assertEqual(estimate_time(m, (0, 0), Dir.N, ["F", "R", "R", "F"]), expected)
+
+
+class ActionKindsTest(unittest.TestCase):
+    def test_kinds(self):
+        m = corridor(3)                                   # besucht (0,0)-(0,2), offen bis (0,3) (unbesucht)
+        self.assertEqual(action_kinds(m, (0, 0), Dir.N, ["F", "F", "F"]), ["F", "F", "N"])
+        self.assertEqual(action_kinds(m, (0, 0), Dir.N, ["F", "F", "F"], lambda p, d: True), ["K", "K", "N"])    # neue Kachel nie schnell
+        self.assertEqual(action_kinds(m, (0, 2), Dir.N, ["B", "R", "L"]), ["B", "T", "T"])
+        self.assertEqual(action_kinds(m, (0, 1), Dir.N, ["F"], lambda p, d: p == (0, 1)), ["K"])
+
+    def test_blue_adds_wait_after_the_move(self):
+        m = corridor(3)
+        m.mark_visited((0, 1), TileType.BLUE)
+        self.assertEqual(action_kinds(m, (0, 0), Dir.N, ["F", "F"]), ["F", "W", "F"])
+
+    def test_estimate_time_uses_kinds(self):
+        m = corridor(3)
+        times = {"N": 4.0, "F": 3.0, "K": 2.0, "B": 3.0, "T": 2.0}
+        self.assertEqual(estimate_time(m, (0, 0), Dir.N, ["F", "F", "F"], times), 3.0 + 3.0 + 4.0)
+        self.assertEqual(estimate_time(m, (0, 0), Dir.N, ["F", "F", "F"], times, lambda p, d: True), 2.0 + 2.0 + 4.0)
+        self.assertEqual(estimate_time(m, (0, 0), Dir.N, ["F", "F", "F"], {"F": 5.0}), 15.0)    # fehlendes N und K: F
+
+
+class TimeModelTest(unittest.TestCase):
+    def test_prior_without_measurements(self):
+        t = TimeModel()
+        self.assertEqual(t.expected("N"), config.MOVE_TIME_S)
+        self.assertEqual(t.expected("T"), config.TURN_TIME_S)
+        self.assertLess(t.prior("K"), config.MOVE_TIME_S)             # schnell: kürzer
+        self.assertGreater(t.prior("K"), config.MOVE_MEASURE_S)       # aber das Messen bleibt
+        self.assertEqual(t.measured()["N"], None)
+
+    def test_expected_shrinks_to_prior(self):
+        t = TimeModel()
+        t.add("T", 4.0)
+        k0 = config.TIME_PRIOR_N
+        self.assertAlmostEqual(t.expected("T"), (4.0 + k0 * config.TURN_TIME_S) / (1 + k0))
+        for _ in range(98):
+            t.add("T", 4.0)
+        self.assertAlmostEqual(t.expected("T"), 4.0, delta=0.05)      # viele Messungen: fast nur noch die Messung
+        self.assertEqual(t.n["T"], 99)
+
+    def test_welford_matches_statistics(self):
+        import statistics
+        t = TimeModel()
+        values = [2.9, 3.4, 3.1, 4.0, 3.3, 2.8]
+        for v in values:
+            t.add("N", v)
+        self.assertAlmostEqual(t.mean["N"], statistics.mean(values))
+        own = statistics.variance(values)
+        k0, n = config.TIME_PRIOR_N, len(values)
+        prior = (config.TIME_PRIOR_SIGMA_FRAC * t.prior("N")) ** 2
+        self.assertAlmostEqual(t.sigma("N") ** 2, ((n - 1) * own + k0 * prior) / (n - 1 + k0))
+
+    def test_sigma_starts_at_prior_sigma(self):
+        t = TimeModel()
+        self.assertAlmostEqual(t.sigma("N"), config.TIME_PRIOR_SIGMA_FRAC * config.MOVE_TIME_S)
+
+    def test_estimate_grows_with_actions_and_blue(self):
+        t = TimeModel()
+        one, sigma1, _ = t.estimate(["N"])
+        two, sigma2, _ = t.estimate(["N", "N"])
+        self.assertAlmostEqual(two, 2 * one)
+        self.assertGreater(sigma2, sigma1)
+        self.assertLess(sigma2, 2 * sigma1 + 1e-9)                    # unabhängig + systematisch, aber unter dem Doppelten bei zwei
+        blue, _, _ = t.estimate(["N", "W"])
+        self.assertAlmostEqual(blue, one + config.BLUE_WAIT_S)
+
+    def test_sigma_shrinks_with_more_measurements(self):
+        t = TimeModel()
+        _, before, _ = t.estimate(["F"] * 10)
+        for v in [3.2, 3.3] * 20:
+            t.add("F", v)
+        _, after, _ = t.estimate(["F"] * 10)
+        self.assertLess(after, before)
+
+    def test_loss_surcharge_per_move(self):
+        t = TimeModel()
+        for _ in range(10):
+            t.add("N", 3.0)
+        t.add_loss(5.0)
+        self.assertAlmostEqual(t.loss_per_move(), 0.5)
+        base = TimeModel()
+        for _ in range(10):
+            base.add("N", 3.0)
+        total, _, surcharge = t.estimate(["N", "N", "T"])
+        plain, _, _ = base.estimate(["N", "N", "T"])
+        self.assertAlmostEqual(surcharge, 1.0)                        # zwei Fahrten · 0,5 s, die Drehung bekommt keinen Zuschlag
+        self.assertAlmostEqual(total - plain, 1.0)
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ from collections.abc import Callable
 
 import config
 from hardware.color_sensor import COLOR_TO_TILE, ColorSensor, build_calibration, features
-from hardware.gyro import GyroIntegrator
+from hardware.gyro import GyroIntegrator, status_of
 from hardware.robot import RealRobot
 from hardware.ultrasonic import SIDES, Ultrasonic
 from navigation.maze_map import Dir, Pos, TileType
@@ -73,8 +73,11 @@ def _closest(px: float, py: float, seg: Segment) -> tuple[float, float]:
 
 
 def _dist(px: float, py: float, seg: Segment) -> float:
-    qx, qy = _closest(px, py, seg)
-    return math.hypot(px - qx, py - qy)
+    # wie math.hypot(px - qx, py - qy) mit (qx, qy) = _closest(px, py, seg), eingesetzt (wird sehr oft aufgerufen; gleiche Rechnung, gleiches Ergebnis)
+    ax, ay, bx, by = seg
+    vx, vy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)))
+    return math.hypot(px - (ax + t * vx), py - (ay + t * vy))
 
 
 def _wall_segments(world: SimWorld) -> list[Segment]:
@@ -115,6 +118,9 @@ def _near(world: SimWorld, segments: list[Segment]) -> dict[Pos, list[Segment]]:
 _OUTLINE = [(qx * WIDTH / 2, qy * LENGTH / 2)
             for qx, qy in ((-1, 1), (0, 1), (1, 1), (1, .5), (1, 0), (1, -.5), (1, -1), (0, -1),
                            (-1, -1), (-1, -.5), (-1, 0), (-1, .5))]
+# Kein Punkt des Roboters liegt weiter als die halbe Diagonale von der Mitte weg. Eine Wand, deren Abstand zur Mitte größer ist als das
+# plus WALL_HALF plus Reserve, kann keinen Umrisspunkt und mit keinem Wandende den Roboter treffen: _collides überspringt sie (gleiches Ergebnis, schneller).
+_REACH = math.hypot(WIDTH / 2, LENGTH / 2) + WALL_HALF + 1.0
 
 
 # --- Roboter im Labyrinth --------------------------------------------------------------
@@ -245,7 +251,10 @@ class SimBody:
         """soft: so tief darf eine Ecke in die Wand drücken (Wand gibt nach), ohne dass es als Kollision zählt."""
         fx, fy, rx, ry = self._axes(heading)
         points = [(x + a * rx + b * fx, y + a * ry + b * fy) for a, b in _OUTLINE]
+        reach = _REACH + max(0.0, -soft)
         for seg in self._segments_near(x, y):
+            if _dist(x, y, seg) > reach:
+                continue                    # zu weit weg (siehe _REACH)
             if any(_dist(px, py, seg) < WALL_HALF - soft for px, py in points):
                 return seg
             for ex, ey in ((seg[0], seg[1]), (seg[2], seg[3])):     # Wandende (Kappe, Radius WALL_HALF) im Roboter
@@ -375,6 +384,7 @@ class SimUltrasonic:
         self._last_ping = -math.inf
         self.calibration = None         # die Simulation misst ohne Fehler, keine Kalibrierung
         self.warning = None
+        self.dead: set[str] = set()     # ausgefallene Sensoren (Kabel ab): kein Echo, auch nicht an einer Wand (Tests, Vergleichsläufe)
 
     def ready(self) -> bool:
         return self.clock.monotonic() - self._last_ping >= config.US_CYCLE_S
@@ -384,8 +394,8 @@ class SimUltrasonic:
         if pause > 0:
             self.clock.sleep(pause)
         self._last_ping = self.clock.monotonic()
-        cm = self.body.distance(side)
-        if self.noise:
+        cm = None if side in self.dead else self.body.distance(side)
+        if cm is not None and self.noise:
             still = not any(self.body.speed)
             cm = None if self.rng.random() < US_DROPOUT else cm + self.rng.gauss(
                 0, US_NOISE_STILL_CM if still else US_NOISE_CM)
@@ -494,10 +504,7 @@ class SimGyro:
         return h[-1][1]
 
     def status(self) -> dict:
-        it = self.integrator
-        text = self.fault or it.fault or ("" if it.bias_valid else "Nullpunkt wird gemessen (Roboter ruhig halten)")
-        return {"angle": round(it.angle, 2), "rate": round(it.rate, 2), "bias": round(it.bias, 3), "ok": not text,
-                "text": text, "overflows": self.overflows, "errors": self.errors}
+        return status_of(self.integrator, self.fault, self.overflows, self.errors)
 
     def close(self):
         pass

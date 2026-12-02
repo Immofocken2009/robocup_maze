@@ -1,4 +1,5 @@
-"""Rechenhilfen fürs Fahren: Haltepunkt im Kachelraster, Stillstandswächter, Zentrieren vor der Drehung.
+"""Rechenhilfen fürs Fahren: Haltepunkt im Kachelraster, Stillstandswächter, Ausfallwächter für einzelne Ultraschallsensoren,
+Zentrieren vor der Drehung.
 Keine Hardware.
 """
 import statistics
@@ -72,6 +73,55 @@ class StallWatch:
             self.ref, self.since = enc, now
             return False
         return now - self.since >= config.STALL_S
+
+
+class EchoWatch:
+    """Erkennt den Ausfall eines einzelnen Ultraschallsensors (Kabel, Sensor defekt): er liefert dann kein Echo mehr, und „kein Echo“
+    hieße sonst „keine Wand“ (falsche offene Wände in der Karte). Ausgefallen: seit seinem letzten Echo mindestens US_SILENT_MOVES Fahrten,
+    US_SILENT_TURNS 90°-Drehungen und US_SILENT_MIN Messungen ohne Echo. Wieder da: 2 Echos hintereinander, die höchstens US_BACK_TOL_CM
+    auseinanderliegen (Störimpulse eines kaputten Sensors kommen einzeln). Keine Hardware: der Fahrcode meldet jede Messung (`sample`),
+    jede Fahrt (`moved`) und jede 90°-Drehung (`turned`)."""
+
+    SIDES = ("front", "left", "right")
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.failed = dict.fromkeys(self.SIDES, False)
+        self._quiet = dict.fromkeys(self.SIDES, 0)      # Messungen ohne Echo seit dem letzten Echo
+        self._moves = dict.fromkeys(self.SIDES, 0)      # Fahrten seit dem letzten Echo
+        self._turns = dict.fromkeys(self.SIDES, 0)      # 90°-Drehungen seit dem letzten Echo
+        self._echo: dict[str, float | None] = dict.fromkeys(self.SIDES)    # Wert der letzten Messung, wenn sie ein Echo hatte
+
+    def moved(self):
+        for side in self.SIDES:
+            self._moves[side] += 1
+
+    def turned(self):
+        for side in self.SIDES:
+            self._turns[side] += 1
+
+    def sample(self, side: str, cm: float | None) -> str | None:
+        """Eine Messung melden. Ergebnis: "aus" (gerade als ausgefallen erkannt), "zurück" (antwortet wieder) oder None."""
+        if cm is None:
+            self._echo[side] = None
+            self._quiet[side] += 1
+            if (not self.failed[side] and self._quiet[side] >= config.US_SILENT_MIN
+                    and self._moves[side] >= config.US_SILENT_MOVES and self._turns[side] >= config.US_SILENT_TURNS):
+                self.failed[side] = True
+                return "aus"
+            return None
+        prev, self._echo[side] = self._echo[side], cm
+        self._quiet[side] = self._moves[side] = self._turns[side] = 0
+        if self.failed[side] and prev is not None and abs(cm - prev) <= config.US_BACK_TOL_CM:
+            self.failed[side] = False
+            return "zurück"
+        return None
+
+    def info(self, side: str) -> dict:
+        """Für Aufzeichnung und Anzeige: wie lange der Sensor schon schweigt."""
+        return {"ohne_echo": self._quiet[side], "fahrten": self._moves[side], "drehungen": self._turns[side]}
 
 
 def centering_plan(front: float | None, left: float | None, right: float | None) -> tuple[float, float]:
