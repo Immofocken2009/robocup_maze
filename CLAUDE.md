@@ -31,6 +31,12 @@
    Zahlen, sie ändern keinen Code (Regel 6: Agenten committen nie, ändern nur ihre Dateiliste, hier keine). Die Hauptsitzung wertet aus. Hinweis: der Pi hat 4 Kerne; laufen
    mehrere rechenintensive Läufe gleichzeitig, werden sie langsamer (die Sim-Zeit und die Ergebnisse bleiben gleich). Aufteilen lohnt sich, wenn ein Teil länger als ca. 1 Minute dauert.
 
+8. **`CLAUDE.md` und alle dazugehörigen Dateien sind immer aktuell** (Vorgabe Projektinhaber 2026-12-02): Zu jeder Änderung an Code, Verhalten, Einstellungen, Struktur oder Messwerten gehört im
+   selben Arbeitsgang die Nachführung von `CLAUDE.md` (Hardware, Projektstruktur, Befehle, Index), der passenden Datei unter `docs/projekt/`, von `docs/`, `plaene/` (Status der Arbeitspakete) und der
+   Tests-/Befehlsangaben (z.B. Testzahl). Überholte Angaben werden korrigiert oder gelöscht, nicht daneben geschrieben; neue Dateien und Ordner kommen in Projektstruktur und Index; Querverweise und Links
+   werden geprüft. Ein Commit mit Änderungen, die in der Doku noch nicht stehen, gilt als unfertig. Wird dabei eine Datei sehr lang, wird sie verdichtet (Wiederholungen und Messprotokolle kürzen,
+   Entscheidungen, Werte und Gründe behalten).
+
 6. **Parallel arbeiten mit mehreren Agenten** (Vorgabe Projektinhaber 2026-11-16, Code dafür am 2026-11-16 aufgeteilt):
    - **Eine Datei gehört zu einem Zeitpunkt genau einem Agenten.** Die Hauptsitzung (Chef) verteilt die Aufgaben so, dass sich die
      Dateilisten nicht überschneiden, und schreibt in jeden Auftrag die erlaubten Dateien hinein („touch ONLY …“). Was ein Agent

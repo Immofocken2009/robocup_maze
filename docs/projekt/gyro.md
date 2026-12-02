@@ -4,7 +4,7 @@ Einbau, Umsetzung, Messungen und Entscheidungen zum Gyro. Gehört zu [CLAUDE.md]
 
 - **Gyro MPU-6050 – eingebaut 2026-12-01** (Art und Weise entschieden 2026-11-03, umgesetzt 2026-12-01 mit den Entscheidungen des Projektinhabers: Simulation
   bildet das Gyro nach, Webseite zeigt es an, Ausfall = keine Antwort am I2C oder FIFO-Überlauf (**nicht** „passt nicht zu den Encodern“), Drehen voll bis kurz
-  vor dem Ziel dann stromlos; **seit 2026-12-02 startet es sich nach Ausfall selbst neu**, siehe „Funde behoben, Ausfallsicherheit“ (qualitaet.md)). **Eingemessen 2026-12-01** (`python3 call.py --gyro`): Achse Z, `GYRO_SIGN` = −1, `GYRO_SCALE` = 0,997 (von Hand 360,4° und 361,9° je Umdrehung). **Noch nicht im Lauf auf dem echten Roboter geprüft.**
+  vor dem Ziel dann stromlos; **seit 2026-12-02 startet es sich nach Ausfall selbst neu**, siehe qualitaet.md, „Ausfallsicherheit“ (qualitaet.md)). **Eingemessen 2026-12-01** (`python3 call.py --gyro`): Achse Z, `GYRO_SIGN` = −1, `GYRO_SCALE` = 0,997 (von Hand 360,4° und 361,9° je Umdrehung). **Noch nicht im Lauf auf dem echten Roboter geprüft.**
   Das Board lag am 2026-12-01 schräg (Z-Achse ca. 46° von der Senkrechten), vor dem Einmessen waagerecht und fest verschrauben.
   **Umsetzung (Stand 2026-12-01):**
   - `hardware/gyro.py`: `GyroIntegrator` (Rate -> Winkel, ohne Hardware; Nullpunkt laufend nachgeführt: Motoren aus, nach `GYRO_SETTLE_SAMPLES`, ein Fenster

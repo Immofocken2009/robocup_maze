@@ -68,64 +68,36 @@ Geradeausfahren, Haltepunkt, Drehen, Zentrieren, Rückwärtsfahren, Rückzug, En
   Kein Wandkontakt. **Hebel herausgerechnet** (entschieden 2026-11-04): die Seitensensoren sitzen vor der
   Drehmitte, dreht die Lenkung, verschiebt das die Messung sofort um `US_SIDE_AHEAD_CM` · sin(Drehung laut
   Encoder); das wird vor der Ausgleichsgeraden abgezogen. **Wird durch das Gyro ersetzt, sobald es umgesetzt ist** (dann nur noch Rückfall ohne Gyro).
-- **Sackgasse: seit 2026-11-11 Rückwärtsfahren, kein Zentrieren mehr** (Vorgabe Projektinhaber): Der Explorer plant aus einer Sackgasse
-  immer „B“ (Kosten 1,5 statt zwei Drehungen = 3, die Kachel dahinter ist immer besucht). Das Zentrieren in `read_walls` bei drei Wänden
-  (`dead_end`, kostete ca. 2 s je Sackgasse) diente nur dem Wenden und ist entfernt (`centering_plan` und `_center_before_turn` ohne
-  `dead_end`, Trace `sackgasse` und Aktion „setzt in der Sackgasse zurück“ gibt es nicht mehr). `read_walls` misst nur noch. Sicherheitsnetz:
-  wendet er trotzdem in einer Sackgasse (z.B. „B“ wegen Blau/Zeit teurer), greift das normale Zentrieren vor der Drehung mit dem Rückraum.
-  Grund (frühere Lösung 2026-11-10 verworfen): beim Wenden stießen die hinteren Ecken an (Drehkreis 12,8 cm, Wände 14 cm von der Mitte, nur 1,2 cm Luft). Tests
-  `DeadEndTest`: kein Zentrieren beim Ankommen, rückwärts heraus (steht auf der Kachel davor ±3 cm, Richtung ±4°), Wenden mit dem normalen
-  Zentrieren. Simulation (12 Seeds, 4 Labyrinthe, mit B): Läufe komplett einfach 12, sonderboeden 12, gross 9 (vorher 8), offener_raum 12;
-  Sim-Zeit unverändert (die Simulation zentrierte in Sackgassen kaum, der Gewinn von ca. 2 s je Sackgasse zeigt sich nur am echten
-  Roboter). Nicht auf dem echten Roboter geprüft.
-- **Wandkontakt beim Fahren** (entschieden 2026-11-11, Vorgabe Projektinhaber nach Auswertung der Läufe 15:42–15:46): In 12 von 47
-  Fahrten schleifte die Kante an einer Seitenwand (Seitenwert 1,9 cm, Sensor sitzt 2 cm von der Kante nach innen), teils 20 cm lang,
-  meist nach einer 90°-Drehung; die Encoder zeigen das nicht (Ketten rutschen durch), und die Lenkung wartete auf zwei passende
-  Messungen und lenkte solange auch zur Wand hin. Jetzt zwei Teile: **(a)** Seitenwert <= `STEER_CONTACT_CM` (2,5 cm): diese Seite zählt
-  sofort, nur sie bestimmt die Abweichung (Abstand B / 2 wie bei „eine Seite fehlt“, kein D-Anteil), die Lenkänderungs-Begrenzung
-  entfällt für diese Messung, und B (`corridor`) wird mit der schleifenden Seite nicht nachgeführt; in der Aufzeichnung steht
-  `kontakt` (links/rechts) in den Lenkwerten. **(b)** Bleibt eine Seite über mehr als `STEER_CONTACT_DIST_CM` (10 cm Fahrt nach
-  Encoder) ununterbrochen im Kontakt, setzt `forward` um `CONTACT_BACK_CM` (5 cm) zurück, dreht um `CONTACT_ANGLE_DEG` (8°) von der Wand
-  weg und **fährt zur Kachelmitte weiter** (nicht als Wand melden); Lenkung, Schrägstand-Schätzung und Stillstandswächter beginnen neu,
-  die Strecke läuft weiter (`base`), der Haltepunkt nach Abstand vorne bleibt. Ereignis: Aktion „Schleift links/rechts“ und Rechenwert
-  `schleift` in der Aufzeichnung. Höchstens `CONTACT_MAX_TRIES` (2) Versuche je Fahrt, danach wie „Ketten blockiert“ (zurück,
-  als Wand melden). **Seit 2026-11-17 mit Stufen, siehe „Rückzug in Stufen“.** Nicht auf dem echten Roboter geprüft; in der Simulation selten ausgelöst (Sensor misst dort kaum unter 2,5 cm).
-- **Vor der Drehung zentrieren** (entschieden 2026-11-11, Vorgabe Projektinhaber nach Auswertung der Läufe 15:42–15:46): Vor 15 von 22
-  90°-Drehungen hatte eine Ecke höchstens 0,3 cm Luft, danach hatte die nächste Fahrt in 7 von 15 Fällen Wandkontakt. Jetzt prüft
-  `RealRobot._turn` vor jeder 90°-Drehung (`_center_before_turn`, Entscheidung in `centering_plan`; Messwerte aus `read_walls`, sonst, z.B.
-  bei der 2. Drehung eines Wendens, frisch gemessen): vorne < `TURN_FRONT_MIN_CM` (5,0 = 4,52 + 0,5 Reserve) → gerade zurück auf
-  `FRONT_CENTER_CM` (höchstens `DEAD_END_MAX_BACK_CM`); eine Seite < `TURN_SIDE_MIN_CM` (5,5 = 5,02 + 0,5) → schräg
-  (`DEAD_END_ANGLE_DEG`) von der Wand weg, nur bis mittig (B/2 bzw. `SIDE_CENTER_CM`, wenn die Gegenseite keine Wand hat). Beide: erst vorne,
-  dann seitlich. Nichts, wenn keine Wand unter 20 cm oder kein Echo. **Wichtig:** reicht nur seitlich, fährt er danach den schrägen
-  Rückweg wieder vor (sonst steht er bis 11 cm zu weit hinten und nach dem Drehen versetzt: in der Simulation 0/12 Läufe fertig statt 12/12).
-  **Vorfahrt sparen geprüft, verworfen** (2026-11-11, Vorgabe Projektinhaber: Rest-Längsversatz merken und in der nächsten Fahrt einrechnen
-  bzw. als seitlichen Startversatz der Lenkung): Der schräge Rückweg beträgt 8–12 cm (fast immer über 7), also liegt jeder Versatz weit über
-  einer Schwelle von 3 cm: „Vorfahrt nur ab 3 cm“ ändert nichts (Ergebnis identisch zu heute, auch Schwellen 4/5/7 cm). „Nie vorfahren“ mit
-  Versatz-Merken (nach der Drehung steht er `Versatz` cm seitlich der Spur, Startversatz in der Lenkung nur ohne Wand wirksam, mit Wand
-  misst der Ultraschall ihn ohnehin selbst): Läufe komplett einfach 1/12 (heute 12), sonderboeden 3/12 (12), gross 1/12 (9), offener_raum
-  6/12 (12); Seitenfehler am Kachelende 1,5–2,7 cm statt 0,8–1,1, Winkelfehler 3–4° statt 1,1–2,1° (bis 11 cm seitlich neben der Spur
-  streift er in Gängen mit nur ca. 4 cm Luft an der Wand). Die Vorfahrt bleibt deshalb wie sie ist.
-  Aufzeichnung: Trace `zentriert_vor_drehung`, keine neuen Hardware-Eingänge. Simulation (Drift, Rauschen, Schlupf, Kettenfaktor, 12 Seeds):
-  „einfach“ 12/12 (vorher 8), „sonderboeden“ 12/12 (vorher 9), Zentrieren 2–7 mal je Lauf, im Mittel ca. 7 s Sim-Zeit je Lauf. Nicht auf dem echten Roboter geprüft.
-- **Rückraum beim Zentrieren, Festfahren vorne, `sticking`-Anteil** (entschieden 2026-11-11, Vorgabe Projektinhaber nach Auswertung der
-  Läufe 16:41/16:42): Das Zentrieren vor der zweiten Drehung eines Wendens setzte 12 cm schräg zurück, obwohl hinten die alte Seitenwand
-  mit ca. 5 cm Luft stand; die Wand bremst, die Ketten rutschen, die Encoder zählen trotzdem 12 cm, und die Vorfahrt setzte ihn netto
-  6–9 cm zu weit vor und schräg (kein Sensor hinten). **(a) Nie blind zurücksetzen:** `RealRobot.rear_free_cm` = freier Raum hinten:
-  nach einer Vorwärtsfahrt die gefahrene Strecke (höchstens `TILE_SIZE_CM`, er kam von dort), nach jeder Drehung >= 45° `None`
-  (unbekannt), nach Rückwärtsfahren um x cm um x weniger (nicht unter 0). Beim Zentrieren (vor Drehung, `_rear_room`) gilt
-  dieser Wert, sonst `TILE_SIZE_CM − WALL_THICKNESS_CM − ROBOT_LENGTH_CM − vorne − REAR_MARGIN_CM` (0,5; z.B. vorne 8,9 → 2,1 cm; vorne
-  unbekannt → 0). Die Rückfahrstrecke (gerade und schräg) wird darauf begrenzt, die seitliche Korrektur wird kleiner (Strecke · sin 8°) und
-  entfällt unter `DEAD_END_SIDE_MIN_CM`. Trace-Feld `rueckraum` in `zentriert_vor_drehung`. Die Vorfahrt danach ist unverändert.
-  **(b) Festfahren vorne:** am Ende von Lauf 2 meldete er die Kachel erreicht, obwohl die Ketten rutschten (Encoder 22 cm, Abstand vorne
-  sank nur 9,5 cm). In `forward` werden die Vorne-Messungen mit Wand in Reichweite (dieselben wie für den Haltepunkt) als (Encoderstrecke,
-  Abstand) gesammelt; sinkt der Abstand über die letzten `FRONT_STUCK_DIST_CM` (8 cm) um weniger als `FRONT_STUCK_RATIO` (0,5) · Strecke
-  (echt ca. 0,87), setzt er um `CONTACT_BACK_CM` zurück (damals ohne Wegdrehen, seit 2026-11-17 dreht er dabei weg, siehe „Rückzug in Stufen“) und fährt weiter. Steigt ein Wert um mehr als
-  `STEER_STEADY_CM` (anderes Echo), beginnt das Fenster neu, ebenso nach jedem Zurücksetzen. Zählt mit `sticking` zusammen zu
-  `CONTACT_MAX_TRIES`, danach wie „Ketten blockiert“. Aktion „Rutscht vorne“, Trace `rutscht` (erwartet = Encoderstrecke, gemessen =
-  Abnahme). **(c) `sticking` robuster:** statt „ununterbrochen <= 2,5 cm“ gilt: seit mehr als `STEER_CONTACT_DIST_CM` beobachtet, und in den
-  letzten 10 cm waren mindestens `STEER_CONTACT_SHARE` (0,8) der Messungen der Seite im Kontakt, mindestens 3 (ein Ausreißer setzte
-  zweimal bei 8,9 von 10 cm alles zurück). Simulation (Drift, Rauschen, Schlupf, Kettenfaktor, 12 Seeds): „einfach“ 12/12,
-  „sonderboeden“ 12/12 (vorher ebenso). Nicht auf dem echten Roboter geprüft.
+- **Sackgasse: seit 2026-11-11 Rückwärtsfahren, kein Zentrieren mehr** (Vorgabe Projektinhaber): Der Explorer plant aus einer Sackgasse immer „B“ (Kosten 1,5 statt zwei Drehungen = 3, die Kachel dahinter
+  ist immer besucht). Das Zentrieren in `read_walls` bei drei Wänden (kostete ca. 2 s je Sackgasse) ist entfernt; `read_walls` misst nur noch. Sicherheitsnetz: wendet er trotzdem in einer Sackgasse
+  (z.B. „B“ wegen Blau/Zeit teurer), greift das normale Zentrieren vor der Drehung mit dem Rückraum. Grund (Lösung vom 2026-11-10 verworfen): beim Wenden stießen die hinteren Ecken an (Drehkreis
+  12,8 cm, Wände 14 cm von der Mitte, nur 1,2 cm Luft). Tests `DeadEndTest`. Simulation (12 Seeds): einfach 12, sonderboeden 12, gross 9 (vorher 8), offener_raum 12; der Gewinn von ca. 2 s je
+  Sackgasse zeigt sich nur am echten Roboter. Nicht auf dem echten Roboter geprüft.
+- **Wandkontakt beim Fahren** (entschieden 2026-11-11, Vorgabe Projektinhaber nach Auswertung der Läufe 15:42–15:46): In 12 von 47 Fahrten schleifte die Kante an einer Seitenwand (Seitenwert 1,9 cm, Sensor
+  sitzt 2 cm von der Kante nach innen), teils 20 cm lang, meist nach einer 90°-Drehung; die Encoder zeigen das nicht (Ketten rutschen durch). **(a)** Seitenwert <= `STEER_CONTACT_CM` (2,5 cm): diese
+  Seite zählt sofort, nur sie bestimmt die Abweichung (Abstand B / 2, kein D-Anteil), die Lenkänderungs-Begrenzung entfällt für diese Messung, B (`corridor`) wird mit der schleifenden Seite nicht
+  nachgeführt; `kontakt` (links/rechts) steht in den Lenkwerten. **(b)** Bleibt eine Seite über mehr als `STEER_CONTACT_DIST_CM` (10 cm Fahrt) im Kontakt, setzt `forward` um `CONTACT_BACK_CM` (5 cm)
+  zurück, dreht um `CONTACT_ANGLE_DEG` (8°) von der Wand weg und **fährt zur Kachelmitte weiter** (nicht als Wand melden); Lenkung, Schrägstand-Schätzung und Stillstandswächter beginnen neu, die Strecke
+  läuft weiter (`base`), der Haltepunkt nach Abstand vorne bleibt. Aktion „Schleift links/rechts“, Rechenwert `schleift`. Höchstens `CONTACT_MAX_TRIES` (2) Versuche je Fahrt, danach wie „Ketten blockiert“.
+  **Seit 2026-11-17 mit Stufen, siehe „Rückzug in Stufen“.** Nicht auf dem echten Roboter geprüft; in der Simulation selten ausgelöst (Sensor misst dort kaum unter 2,5 cm).
+- **Vor der Drehung zentrieren** (entschieden 2026-11-11, Vorgabe Projektinhaber nach Auswertung der Läufe 15:42–15:46): Vor 15 von 22 90°-Drehungen hatte eine Ecke höchstens 0,3 cm Luft, danach hatte die
+  nächste Fahrt in 7 von 15 Fällen Wandkontakt. `RealRobot._turn` prüft vor jeder 90°-Drehung (`_center_before_turn`, Entscheidung in `centering_plan`; Messwerte aus `read_walls`, sonst frisch gemessen):
+  vorne < `TURN_FRONT_MIN_CM` (5,0 = 4,52 + 0,5 Reserve) → gerade zurück auf `FRONT_CENTER_CM` (höchstens `DEAD_END_MAX_BACK_CM`); eine Seite < `TURN_SIDE_MIN_CM` (5,5 = 5,02 + 0,5) → schräg
+  (`DEAD_END_ANGLE_DEG`) von der Wand weg, nur bis mittig (B/2 bzw. `SIDE_CENTER_CM`, wenn die Gegenseite keine Wand hat). Beide: erst vorne, dann seitlich. Nichts, wenn keine Wand unter 20 cm oder
+  kein Echo. **Wichtig:** reicht nur seitlich, fährt er danach den schrägen Rückweg wieder vor (sonst steht er bis 11 cm zu weit hinten und nach dem Drehen versetzt: Simulation 0/12 statt 12/12).
+  **Vorfahrt sparen geprüft, verworfen** (Vorgabe Projektinhaber): Der schräge Rückweg beträgt 8–12 cm, jede Schwelle bis 7 cm ändert nichts; „nie vorfahren“ mit Versatz-Merken: Läufe komplett einfach 1/12
+  (heute 12), sonderboeden 3/12 (12), Seitenfehler am Kachelende 1,5–2,7 cm statt 0,8–1,1 (er streift in Gängen mit ca. 4 cm Luft an der Wand). Trace `zentriert_vor_drehung`. Simulation (12 Seeds):
+  „einfach“ 12/12 (vorher 8), „sonderboeden“ 12/12 (vorher 9), im Mittel ca. 7 s Sim-Zeit je Lauf. Nicht auf dem echten Roboter geprüft.
+- **Rückraum beim Zentrieren, Festfahren vorne, `sticking`-Anteil** (entschieden 2026-11-11, Vorgabe Projektinhaber nach Auswertung der Läufe 16:41/16:42): Das Zentrieren vor der zweiten Drehung eines
+  Wendens setzte 12 cm schräg zurück, obwohl hinten die alte Seitenwand mit ca. 5 cm Luft stand (die Ketten rutschen, die Encoder zählen trotzdem; kein Sensor hinten). **(a) Nie blind zurücksetzen:**
+  `RealRobot.rear_free_cm` = freier Raum hinten: nach einer Vorwärtsfahrt die gefahrene Strecke (höchstens `TILE_SIZE_CM`), nach jeder Drehung >= 45° `None` (unbekannt), nach Rückwärtsfahren um x cm
+  um x weniger (nicht unter 0). Beim Zentrieren (`_rear_room`) gilt dieser Wert, sonst `TILE_SIZE_CM − WALL_THICKNESS_CM − ROBOT_LENGTH_CM − vorne − REAR_MARGIN_CM` (0,5; vorne unbekannt → 0).
+  Die Rückfahrstrecke wird darauf begrenzt, die seitliche Korrektur wird kleiner (Strecke · sin 8°) und entfällt unter `DEAD_END_SIDE_MIN_CM`. Trace-Feld `rueckraum`.
+  **(b) Festfahren vorne:** in `forward` werden die Vorne-Messungen mit Wand in Reichweite als (Encoderstrecke, Abstand) gesammelt; sinkt der Abstand über die letzten `FRONT_STUCK_DIST_CM` (8 cm)
+  um weniger als `FRONT_STUCK_RATIO` (0,5) · Strecke (echt ca. 0,87), setzt er um `CONTACT_BACK_CM` zurück (seit 2026-11-17 mit Wegdrehen, siehe „Rückzug in Stufen“) und fährt weiter. Steigt ein Wert
+  um mehr als `STEER_STEADY_CM` (anderes Echo), beginnt das Fenster neu, ebenso nach jedem Zurücksetzen. Zählt mit `sticking` zu `CONTACT_MAX_TRIES`, danach „Ketten blockiert“. Aktion „Rutscht
+  vorne“, Trace `rutscht` (erwartet = Encoderstrecke, gemessen = Abnahme). **(c) `sticking` robuster:** seit mehr als `STEER_CONTACT_DIST_CM` beobachtet, und in den letzten 10 cm waren mindestens
+  `STEER_CONTACT_SHARE` (0,8) der Messungen der Seite im Kontakt, mindestens 3 (ein Ausreißer setzte zweimal alles zurück). Simulation: „einfach“ und „sonderboeden“ 12/12. Nicht auf dem echten Roboter geprüft.
 - **Rückwärtsfahren (`RealRobot.backward`)** (entschieden 2026-11-11, Vorgabe Projektinhaber, Planung/Schnittstelle siehe Erkundungsalgorithmus):
   - **Halt:** Encoder-Strecke `TILE_SIZE_CM`; ist vorne eine Wand in Reichweite, über den **wachsenden Abstand vorne** ins Kachelraster
     (`stop_distance_back`: Mitte bei `FRONT_CENTER_CM` + n · 30, die ca. eine Kachel weiter weg liegt als am Start, bei jeder Messung neu,
@@ -177,23 +149,14 @@ Geradeausfahren, Haltepunkt, Drehen, Zentrieren, Rückwärtsfahren, Rückzug, En
   über alle Proben im D-Fenster, sobald mindestens 3 Proben da sind und die Spanne >= `STEER_D_WINDOW_CM` / 2 ist, sonst 0 (vorher Differenz erste/letzte Probe,
   bei 0,4 cm Rauschen über 2-4 cm Lenkrauschen bis ca. 35 dps). Fenster, Modusregeln, Slew unverändert. Test `FitSlopeTest`. In der Simulation keine messbare Änderung
   (Läufe und Zeit gleich).
-- **Simulation dieser fünf Punkte** (Drift, Rauschen, Schlupf, Kettenfaktor, 12 Seeds, vorher -> nachher): einfach 12/12 -> 12/12, sonderboeden 12/12 -> 12/12,
-  offener_raum 12/12 -> 12/12, **gross 9/12 -> 4/12**; Nachsetzungen je Lauf: einfach 0,0, sonderboeden 0,1, offener_raum 0,0, gross 1,2 (von ca. 61-71 Fahrten).
-  Mit 60 Seeds gross: 36/60 (vorher) -> 30/60, mit 120 Seeds ca. 61 % -> 47 %; Einzeln abgeschaltet (60 Seeds): ohne Median 32, ohne Nachsetzen 32, ohne beide 33,
-  ohne Ausgleichsgerade 30, ohne `median_fast` 27, ohne Wiederverwenden 29: keine einzelne Ursache erkennbar, im Rauschen (Streuung ca. ±4); gross ist ein chaotisches
-  Labyrinth (andere Messfolge = anderer Zufall). Nicht auf dem echten Roboter geprüft.
-- **Encoder gegen Lesefehler absichern** (entschieden 2026-11-17, Vorgabe Projektinhaber nach dem Lauf 14:12): Der BrickPi3 lieferte bei 106,16 s für die
-  rechte Kette einmal 65323 statt ca. 10966; der Fahrcode hielt das für 1486 cm Strecke und meldete „angekommen“ nach 0,05 s, die Position war danach
-  eine Kachel falsch. Solche Einzelwerte gab es in 3 von 15 aufgezeichneten Läufen (immer rechts, eine Lesung). `RealRobot._positions()` liest die Encoder
-  für den Fahrcode (`forward`, `backward`, `_travelled`, `_rotate`, `drive_cm`) und verwirft einen Sprung über `ENC_JUMP_DEG` (400°) zwischen zwei
-  Lesungen: der letzte gute Wert bleibt (Trace `encoder_ausreisser`). Passen `ENC_RESYNC_AFTER` (3) verworfene Lesungen hintereinander zusammen
-  (untereinander höchstens `ENC_RESYNC_TOL_DEG` auseinander, z.B. Ketten von Hand bewegt), gilt der neue Wert mit angepasstem Versatz, die gezählte Strecke
-  springt nicht. Der Filter selbst macht keine zusätzlichen Uhr-Aufrufe. `poll_sensors` (Anzeige im Stand, nicht aufgezeichnet) liest
-  weiter roh und ändert den Zustand des Filters nicht; `reset()` und `relocated()` setzen ihn zurück. Aufzeichnungen mit so einem Lesefehler
-  (15:04 am 2026-11-10, 15:44 und 14:12) rechnen sich nicht mehr 1:1 nach, weil der Filter ihn jetzt verwirft. **Alle Aufzeichnungen vor dem 2026-11-17 rechnen sich
-  mit dem jetzigen Code nicht mehr nach** (die Fortschrittsprüfung am Fahrtende hält an und misst vor dem Verlassen der Schleife; die Abweichung beginnt in der ersten Fahrt
-  mit Wand in Reichweite, geprüft an 14:12): ältere Aufzeichnungen nur mit dem im Kopf genannten Git-Stand nachrechnen. Drei Verteidigungslinien in dieser
-  Reihenfolge: Filter, Rutsch-Erkennung in der Fahrschleife, Fortschrittsprüfung am Fahrtende.
+- **Simulation dieser fünf Punkte** (Drift, Rauschen, Schlupf, Kettenfaktor, 12 Seeds): einfach, sonderboeden, offener_raum 12/12 → 12/12, **gross 9/12 → 4/12** (60 Seeds: 36 → 30/60). Einzeln
+  abgeschaltet keine einzelne Ursache erkennbar (im Rauschen, Streuung ca. ±4); gross ist ein chaotisches Labyrinth. Nicht auf dem echten Roboter geprüft.
+- **Encoder gegen Lesefehler absichern** (entschieden 2026-11-17, Vorgabe Projektinhaber nach dem Lauf 14:12): Der BrickPi3 lieferte einmal 65323 statt ca. 10966 (rechte Kette, eine Lesung, in 3 von 15
+  Läufen); der Fahrcode hielt das für 1486 cm und meldete „angekommen“, die Position war danach eine Kachel falsch. `RealRobot._positions()` liest die Encoder für den Fahrcode (`forward`, `backward`,
+  `_travelled`, `_rotate`, `drive_cm`) und verwirft einen Sprung über `ENC_JUMP_DEG` (400°) zwischen zwei Lesungen: der letzte gute Wert bleibt (Trace `encoder_ausreisser`). Passen `ENC_RESYNC_AFTER` (3)
+  verworfene Lesungen hintereinander zusammen (höchstens `ENC_RESYNC_TOL_DEG` auseinander, z.B. Ketten von Hand bewegt), gilt der neue Wert mit angepasstem Versatz, die Strecke springt nicht. Keine
+  zusätzlichen Uhr-Aufrufe; `poll_sensors` liest weiter roh; `reset()` und `relocated()` setzen den Filter zurück. **Alle Aufzeichnungen vor dem 2026-11-17 rechnen sich mit dem jetzigen Code nicht mehr
+  nach** (Filter und Fortschrittsprüfung): nur mit dem im Kopf genannten Git-Stand. Drei Verteidigungslinien in dieser Reihenfolge: Filter, Rutsch-Erkennung in der Fahrschleife, Fortschrittsprüfung am Fahrtende.
 - **Fortschrittsprüfung am Fahrtende** (entschieden 2026-11-17): Beim Erreichen des Haltepunkts (Wand vorne in Reichweite, mindestens
   `PROGRESS_MIN_CM` (15) Encoderstrecke) hält er an, misst den Abstand vorne und prüft ihn mit `_front_slips` gegen die Reihe der Messungen der Fahrt (der
   Abstand vor der Fahrt gehört mit in die Reihe): sinkt er um weniger als `FRONT_STUCK_RATIO` mal die Strecke und steigt nicht um mehr als `STEER_STEADY_CM`,
@@ -206,28 +169,19 @@ Geradeausfahren, Haltepunkt, Drehen, Zentrieren, Rückwärtsfahren, Rückzug, En
   Wand, Lauf 14:12). `Steering.unexpected` zählt solche Messungen, `unerwartet_links/rechts` stehen in den Lenkwerten. **Verwerfen** statt Begrenzen wurde
   getestet und ist **schlechter**: die Simulation hat lange gleichmäßige Wände in 49 cm Abstand (Roboter 14 cm neben der Mitte in einem offenen Raum), mit
   Verwerfen stiegen die Kartenwidersprüche (erzeugte Labyrinthe 1,9 auf 7,3 je Lauf). Im Modus „both“ (zwei nahe Wände) gilt die Begrenzung nicht.
-- **Rückzug in Stufen** (entschieden 2026-11-17, Vorgabe Projektinhaber: leichtes Wegdrehen und neu anfahren, nach dem 2. Fehlschlag nochmal probieren):
-  Schleift er an einer Seitenwand, rutscht er vorne oder fehlt der Fortschritt am Fahrtende, gibt es bis zu `CONTACT_MAX_TRIES` (2) Rückzüge, also bis zu
-  drei Versuche je Fahrt, danach wie bisher „Ketten blockiert“ (zurück, `BLOCKED`; der Explorer trägt eine Wand erst beim 2. `BLOCKED` auf einer bekannt
-  offenen Kante ein). **1. Rückzug:** `CONTACT_BACK_CM` (5) zurück und `CONTACT_ANGLE_DEG` (8°) wegdrehen. **2. Rückzug:** erst geradedrehen (zurück in die Richtung vom Fahrtbeginn, sonst fährt er schräg blind zurück), dann ganz zurück zur sicheren Stelle
-  (Fahrtbeginn: der Weg ist frei befahren), dort Abstand vorne neu messen (Trace `neu_gemessen`), die Fahrt beginnt von vorn (`base` = 0, die Encodersumme stimmt
-  nach rutschenden Ketten nicht mehr), anders wegdrehen. Wie weit zurück, bestimmt `_way_back`: der echte Weg aus der Abnahme des Abstands vorne, wenn eine
-  Wand in Reichweite ist und der Wert zur Encoderstrecke passt (sonst Encoderstrecke, höchstens eine Kachel); rutschende Ketten zählen mehr Strecke, als er
-  fährt, hinten ist kein Sensor. Dieselbe Berechnung gilt für das endgültige „Blockiert“ (vorher fuhr er die ganze Encoderstrecke zurück, auch hinter den
-  Start). **Wegdrehen:** schleift eine Seite, dreht jeder Versuch von dieser Wand weg; ist die Seite unbekannt (Rutschen, kein Fortschritt), zuerst nach
-  links (`RETRY_FIRST_TURN` = −1, die rechte Kette driftet nach rechts, solange `MOTOR_TRIM_RIGHT` nicht eingemessen ist; rechts vorne hing er), im 2. Rückzug
-  nach rechts. Die Winkel gelten gegen die Richtung beim Fahrtbeginn (`retry_angle`, im 2. Rückzug aus der Linksstellung 16°). **Am Fahrtende** dreht er die
-  Rückzugsdrehung zurück, wenn kein Wandbezug den Schrägstand schätzen kann (sonst gilt die Schätzung); ebenso vor dem Zurückfahren bei „Ketten blockiert“ und bei
-  Schwarz/Rot erkannt (nach einem Rückzug dieser Fahrt), damit der Explorer nie von einer verdrehten Richtung ausgeht. Trace `schräglage` hat `rueckzug_winkel`. Trace
-  `rueckzug` (versuch, grund, zurück, drehung, winkel, voll). Das Rutschen vorne drehte vorher nicht weg, es setzte 5 cm gerade zurück und fuhr dieselbe Linie
-  nochmal (im Lauf 14:12 dreimal in drei Sekunden). Nur `forward`.
-- **Simulation dieser Änderungen** (2026-11-17, Drift, Rauschen, Schlupf, Kettenfaktor; gespeicherte Labyrinthe 12 Seeds, „gross“ 60 Seeds, dazu 24 erzeugte 8×7-Labyrinthe
-  mit freistehenden Wänden, Seed 100-123): einfach, sonderboeden, offener_raum unverändert 12/12 (Zeit +0,2 bis +1,2 s); „gross“ fertig 30/60 → 32/60, erkundet 88,1 →
-  90,9 %, Abbrüche 22 → 18, Kartenwidersprüche 12,2 → 15,6 (streut stark: gleich viele Läufe besser wie schlechter, die Labyrinthe sind chaotisch; Zwischenstände 12,7 bis 16,8);
-  erzeugte Labyrinthe erkundet 76,9 → 83,6 % (sie werden in 8 Minuten nie fertig), Abbrüche 7 → 4, Widersprüche 5,5 → 1,5, „Rutscht“ 35 → 27. Gemessen nach der letzten Korrektur
-  (Zurückdrehen bei allen Ausgängen, Geradedrehen vor dem 2. Rückzug). Der Gewinn kommt aus den Rückzugsstufen (alle Varianten mit ihnen um 83 %), die
-  Seitenwert-Begrenzung hält die Widersprüche niedrig. Der Encoder-Filter spielt in der Simulation keine Rolle (kein Lesefehler nachgebildet). **Nicht auf dem echten
-  Roboter geprüft.**
+- **Rückzug in Stufen** (entschieden 2026-11-17, Vorgabe Projektinhaber: leichtes Wegdrehen und neu anfahren, nach dem 2. Fehlschlag nochmal probieren): Schleift er an einer Seitenwand, rutscht er
+  vorne oder fehlt der Fortschritt am Fahrtende, gibt es bis zu `CONTACT_MAX_TRIES` (2) Rückzüge, also bis zu drei Versuche je Fahrt, danach „Ketten blockiert“ (zurück, `BLOCKED`; der Explorer
+  trägt eine Wand erst beim 2. `BLOCKED` auf einer bekannt offenen Kante ein). **1. Rückzug:** `CONTACT_BACK_CM` (5) zurück und `CONTACT_ANGLE_DEG` (8°) wegdrehen. **2. Rückzug:** erst geradedrehen
+  (sonst fährt er schräg blind zurück), dann ganz zurück zur sicheren Stelle (Fahrtbeginn), dort Abstand vorne neu messen (Trace `neu_gemessen`), Fahrt von vorn (`base` = 0), anders wegdrehen.
+  Wie weit zurück, bestimmt `_way_back`: der echte Weg aus der Abnahme des Abstands vorne, wenn eine Wand in Reichweite ist und der Wert zur Encoderstrecke passt (sonst Encoderstrecke, höchstens
+  eine Kachel; rutschende Ketten zählen mehr Strecke, als er fährt, hinten ist kein Sensor); dasselbe gilt für das endgültige „Blockiert“. **Wegdrehen:** schleift eine Seite, dreht jeder Versuch von
+  dieser Wand weg; ist die Seite unbekannt (Rutschen, kein Fortschritt), zuerst nach links (`RETRY_FIRST_TURN` = −1, die rechte Kette driftet nach rechts, solange `MOTOR_TRIM_RIGHT` nicht
+  eingemessen ist), im 2. Rückzug nach rechts. Winkel gelten gegen die Richtung beim Fahrtbeginn (`retry_angle`, im 2. Rückzug aus der Linksstellung 16°). **Am Fahrtende** dreht er die
+  Rückzugsdrehung zurück, wenn kein Wandbezug den Schrägstand schätzen kann; ebenso vor dem Zurückfahren bei „Ketten blockiert“ und bei Schwarz/Rot (nach einem Rückzug), damit der Explorer nie
+  von einer verdrehten Richtung ausgeht. Traces `rueckzug` (versuch, grund, zurück, drehung, winkel, voll), `schräglage` mit `rueckzug_winkel`. Nur `forward`.
+- **Simulation dieser Änderungen** (2026-11-17, Drift, Rauschen, Schlupf, Kettenfaktor): einfach, sonderboeden, offener_raum unverändert 12/12 (Zeit +0,2 bis +1,2 s); „gross“ fertig 30/60 → 32/60,
+  Abbrüche 22 → 18 (streut stark, Labyrinth chaotisch); 24 erzeugte 8×7-Labyrinthe: erkundet 76,9 → 83,6 %, Widersprüche 5,5 → 1,5. Der Gewinn kommt aus den Rückzugsstufen, die
+  Seitenwert-Begrenzung hält die Widersprüche niedrig; der Encoder-Filter spielt in der Simulation keine Rolle (kein Lesefehler nachgebildet). **Nicht auf dem echten Roboter geprüft.**
 - **Wandmuster-Abgleich, BLOCKED ohne Fahrt, Freigabe, Haltepunkt-Sprung** (entschieden 2026-11-18, Vorgabe Projektinhaber: „bau den Rest ein“, nach dem Befund des Laufs 15:13, siehe „Offene Fragen“ (offen.md)):
   - **Abgleich bei jeder Ankunft auf einer besuchten Kachel** (`Explorer._check_tile`): die Wände werden gemessen (`read_walls`, vorne meist gratis aus `_front_fresh`) und mit den bekannten Kanten der
     Karte verglichen. Widersprechen mindestens `LOCATE_MISMATCH` (2) Kanten, sucht `_locate` unter den besuchten Kacheln bis `LOCATE_RADIUS` (2, Manhattan) eine, deren bekannte Kanten (mindestens
@@ -245,20 +199,14 @@ Geradeausfahren, Haltepunkt, Drehen, Zentrieren, Rückwärtsfahren, Rückzug, En
     8-11 cm zu kurz, die nächste ebenso zu weit. Nur `forward` (nicht `backward`); zurückgesetzt nach jedem Rückzug. Tests `FarEchoTest`.
   - **Simulation** (Kachelweiser `SimRobot`, heimlich zwei Kacheln statt einer bei der n-ten Fahrt): „einfach“ mit Abgleich 5 von 5 Läufen fertig, ohne Abgleich 0 von 5 (abgebrochen), „offener_raum“ und „sonderboeden“ unverändert
     (offener Raum: gleiche Muster, nicht eindeutig). Fahrphysik-Matrix siehe unten. **Nicht auf dem echten Roboter geprüft.** Tests `PositionCheckTest`, `FarEchoTest`.
-- **Drift-Ausgleich Kettenfaktor** (entschieden 2026-11-11, Vorgabe Projektinhaber): Die rechte Kette legt pro Encodergrad weniger Weg
-  zurück als die linke (ca. 10° nach rechts auf 98,5 cm bei gleichen Encodern). `config.MOTOR_TRIM_RIGHT` (Standard 1,0) ist der
-  Faktor für die Drehzahl der rechten Kette (> 1 = rechts schneller). Wirkt **nur beim Geradeausfahren** (`RealRobot.forward` und
-  `drive_cm`, über `_straight`), nicht beim Drehen (`_rotate`, `MOTOR_DEG_PER_90` ist so eingemessen). Lenkung: links = Tempo − Korrektur,
-  rechts = (Tempo + Korrektur) · Faktor. **Encoder-Umrechnung:** überall beim Geradeausfahren, wo links und rechts verglichen oder gemittelt
-  werden, zählt rechts als (r − r0) / Faktor (`_eff`, `_travelled`: Gleichlauf, Lenkung im Modus „encoder“, Strecke, `HeadingEstimate.track`).
-  Der Faktor wird zur Laufzeit aus `config` gelesen, steht im Kopf der Aufzeichnung; keine neuen Hardware-Eingänge, Nachrechnen bleibt 1:1.
-  **Einmessen:** `python3 -m tools.test_motors drift` (Roboter fährt `DRIFT_TEST_CM` = 100 cm nach Encoder, danach Winkel oder seitlichen
-  Versatz s eingeben, θ ≈ atan(2·s/D) bei Versatz): neuer Faktor = alter · (1 + θ_rad · `TRACK_WIDTH_CM` / D) (`TRACK_WIDTH_CM` = 15 cm
-  Kettenmitten), Ausgabe als Zeile für `config.py`; Lauf wiederholen, bis er gerade fährt. **Wert noch nicht eingemessen** (Standard 1,0,
-  erwartet ca. 1,03–1,045). Die Simulation bildet die Drift mit `DRIFT_BIAS` (4,3 %) nach; Faktor 1/(1 − 0,043) gleicht sie aus
-  (Richtungsfehler je Kachel ohne Lenkung 4,98° statt 1,38°). **Messergebnisse aus der Simulation** (ermittelt 2026-11-11, Erkundung
-  mit Drift, Rauschen und Schlupf): Läufe komplett „einfach“ 15/24 mit Faktor statt 9/24 ohne, „sonderboeden“ 11/16 statt 1/16;
-  ohne Drehfehler (Auslaufen/Schlupf beim Drehen) 21/24 bzw. 16/16. `ExploreTest.test_noise_and_slip` läuft jetzt mit Drift und Faktor.
+- **Drift-Ausgleich Kettenfaktor** (entschieden 2026-11-11, Vorgabe Projektinhaber): Die rechte Kette legt pro Encodergrad weniger Weg zurück als die linke (ca. 10° nach rechts auf 98,5 cm
+  bei gleichen Encodern). `config.MOTOR_TRIM_RIGHT` (Standard 1,0) ist der Faktor für die Drehzahl der rechten Kette (> 1 = rechts schneller). Wirkt **nur beim Geradeausfahren**
+  (`RealRobot.forward`, `drive_cm`, über `_straight`), nicht beim Drehen (`MOTOR_DEG_PER_90` ist so eingemessen). Lenkung: links = Tempo − Korrektur, rechts = (Tempo + Korrektur) · Faktor.
+  Wo beim Geradeausfahren links und rechts verglichen oder gemittelt werden, zählt rechts als (r − r0) / Faktor (`_eff`, `_travelled`, `HeadingEstimate.track`). Der Faktor steht im Kopf
+  der Aufzeichnung, keine neuen Hardware-Eingänge, Nachrechnen bleibt 1:1. **Einmessen:** `python3 -m tools.test_motors drift` (fährt `DRIFT_TEST_CM` = 100 cm, danach Winkel oder
+  Versatz s eingeben, θ ≈ atan(2·s/D)): neuer Faktor = alter · (1 + θ_rad · `TRACK_WIDTH_CM` / D), Ausgabe als Zeile für `config.py`; wiederholen, bis er gerade fährt. **Noch nicht
+  eingemessen** (erwartet ca. 1,03–1,045). Simulation: `DRIFT_BIAS` (4,3 %), Faktor 1/(1 − 0,043) gleicht aus (Richtungsfehler je Kachel ohne Lenkung 4,98° statt 1,38°); Läufe „einfach“
+  15/24 mit Faktor statt 9/24 ohne, „sonderboeden“ 11/16 statt 1/16. `ExploreTest.test_noise_and_slip` läuft mit Drift und Faktor.
 - **Schneller auf bekannten Strecken** (entschieden 2026-12-01, Vorgabe Projektinhaber): `Explorer._forward` setzt `robot.speed_factor` = `KNOWN_SPEED_FACTOR` (1,3), wenn die Zielkachel schon besucht ist, nicht in `resense` liegt, die Kante nicht verdächtig (`blocked`) ist und es vorwärts geht; sonst 1,0. `RealRobot.forward` fährt mit `DRIVE_SPEED_DPS · Faktor`, der Abschalt-Vorhalt `FORWARD_STOP_LEAD_CM` wächst mit; Rückwärts, Drehen, `drive_cm` bleiben beim normalen Tempo. `KNOWN_SPEED_FACTOR = 1.0` schaltet ab. Planungskosten und Zeitschätzung unverändert (konservativ). Nur bei Gang >= `STEP_TURN_GANG_CM` (27 cm): bei kleinem Gang (Raster 28) verlor die Simulation mit 1,3 die Orientierung (`sonderboeden` 3/4, 30 Widersprüche). Offen: Durchfahren mehrerer bekannter Kacheln ohne Halt. Nicht echt geprüft (Haltegenauigkeit bei höherem Tempo am echten Ultraschall beobachten).
 - **Stufendrehung bei kleinem Gang** (entschieden 2026-12-01, Vorgabe Projektinhaber: bei Platten < 27 cm): `STEP_TURN`/`STEP_TURN_GANG_CM` (27, Gang = Raster − Wanddicke)/`STEP_TURN_NUDGE_CM` (1,5). `RealRobot._turn` dreht dann 2 × 45° (Gyro, `snap`) mit 1,5 cm Versatz dazwischen (`_step_nudge`: vor, wenn Wand auf der Gegenseite und vorne frei; zurück, wenn Wand vorne, Gegenseite offen und `rear_free_cm` bekannt; Ecke oder keine Wand: normal). Trace `stufendrehung`, keine neuen Hardware-Eingänge. Simulation: kein messbarer Unterschied, +0–3 s je Lauf. Nicht echt geprüft. Details `docs/drehstrategien.md`.
 - **Kurvenfahrt: gebaut, geprüft, wieder entfernt** (2026-12-01, Vorgabe Projektinhaber): Der Bogen mit Radius = Raster passt nicht, die innere vordere Ecke streift den Wandpfosten (Luft −1 cm bei Raster 28–34); Rechnung und Simulationsbefund in `docs/drehstrategien.md`. Der Code steht nur noch im Git-Verlauf (Commit `a35e1e1`).

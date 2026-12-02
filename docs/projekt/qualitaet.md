@@ -13,103 +13,57 @@ gemeinsame Nachbauten in `tests/fakes.py`. Geprüft: 180 Tests unverändert grü
 Simulationslauf über den WebSocket. Außerdem: `main.py` beendet sich nicht mehr bei einer ungültigen Nachricht der Webseite
 (vorher unbehandelte Ausnahme im Verbindungs-Task, jetzt Warnung im Log) und berechnet die Grenzkacheln je Zustand nur einmal.
 
-## Robustheit des Roboterprogramms (2026-11-16, Vorgabe Projektinhaber nach der Durchsicht)
+## Durchsicht und behobene Funde (2026-12-02, Vorgabe Projektinhaber)
 
-- **Unlesbare `data/colors.json`** (kaputtes JSON, fehlende Schlüssel): `hardware/color_sensor.load_calibration` gibt wie beim
-  Ultraschall eine Warnung zurück („Farbkalibrierung unlesbar …, Boden gilt als weiß“) statt eine Ausnahme zu werfen. Vorher kam
-  `ColorSensor()` nie zustande und der Roboter startete nie. Ohne Kalibrierung gilt jeder Boden als weiß (`read_tile` → NORMAL).
-- **Sensorfehler im Stand** (`main.RobotProgram.wait_for`): wirft `poll_sensors()` eine Ausnahme, stirbt der Arbeits-Thread nicht
-  mehr; der Fehlertext steht in `error` (Webseite), wird einmal geloggt, und beim nächsten erfolgreichen Lesen wieder gelöscht.
-  Die Taster funktionieren weiter.
-- **Akku und Motorleistung nur Anzeige** (`main.RobotProgram.state_msg`): ein Lesefehler am BrickPi3 bricht den Lauf nicht mehr ab;
-  die letzten Werte bleiben, Warnung „BrickPi3 antwortet nicht (…), Akku und Motorleistung veraltet“. Vor der ersten Messung ist der
-  Akku `null` (Webseite zeigt „–“), `battery_low` dann False.
-- **Beenden während Lack of Progress** (`main.RobotProgram.shutdown`): `wait_for` gibt beim Beenden „stop“ zurück, wenn „stop“ erlaubt
-  ist (Warten auf K3 bzw. auf K1/K2 nach „Fertig“); der Lauf endet wie mit K2, die Aufzeichnung bekommt ihren `end`-Eintrag
-  (`flow lop_wait = stop`). Beim Warten auf K1 kehrt der Arbeits-Thread nicht zurück bzw. beendet sich (`worker` prüft `closing`).
-- **Aufzeichnung** (`hardware/run_log.Recorder._wrap`): Schlüsselwortargumente werden durchgereicht und als Feld `kw` mitgeschrieben
-  (nur wenn vorhanden; alte Aufzeichnungen und das Nachrechnen bleiben gleich, `tools/replay_run.py` prüft `kw` nicht).
-- Tests: `tests/test_robot.py` (`ProgramTest`), `tests/test_hardware.py`, `tests/test_run_log.py`.
+Auftrag: „Fehler suchen, doppelten Code und Vereinfachungen, beheben“, danach den gesamten Code, die offenen Funde, Ausfallsicherheit, Kamera als eigener Prozess und
+schnellere Tests. Durchgesehen: Fahrcode, Navigation, Simulation, Webseite (Python und JavaScript), `main.py`, `call.py`, `config.py`, Aufzeichnung, Nachrechnen, `vision/`,
+`tools/`. Branch `claude/funny-brown-kabn1j`, Commits `4b7090d` bis `01dda92`. Noch offene Funde stehen in offen.md („Fehlerfunde aus der Durchsicht am 2026-12-02“).
 
-## Durchsicht 2026-12-02 (Fehler, doppelter Code, Vereinfachungen; Branch `claude/funny-brown-kabn1j`, Grundlage `c60dda2`)
+**Fehler behoben (je mit Test):**
+- **Gyro-Sollrichtung bei 90°-Drehung ohne Gyro-Wert** (`RealRobot._rotate`): `heading_ref` blieb stehen, danach lag die Sollrichtung 90° daneben. Jetzt dreht sie bei `snap` mit.
+- **Alte Ankunftsmessung nach Rückzug** (`RealRobot.forward`): `arrived` wird beim Rückzug gelöscht, `_settle` misst neu. Betroffene Aufzeichnungen rechnen sich nur mit dem Git-Stand im Kopf nach.
+- **Generator** (`maze_generator.generate`): mehr als 3 schwarze Kacheln bei Schwierigkeit 1/2 werden nicht mehr gekürzt.
+- **Positionskorrektur** (`Explorer._arrived`): auch nach einer Korrektur per Wandmuster Blau-Warten und Checkpoint.
+- **Ultraschall** kalibriert nie negativ (`max(0, …)`); **Kachelmessung** `TILE_SAMPLES` 3 → 10, Median.
+- **Webseite:** `framePose` rechnet mit dem gemessenen `sensors.tile_cm` (nur Anzeige); gespeicherte Ansicht per `Object.hasOwn` geprüft; Warteschlange je Browser höchstens
+  `QUEUE_MAX` (500), danach wird der Browser abgemeldet.
+- **Werkzeuge:** `tools/test_motors.py drehen` rein nach Encoder; `cam_review.py sheet --events` ohne Ereignisse; `media_crypt.py upload` ohne `logs/`; `test_ultrasonic.py` nutzt `NAMES`.
+- **Kameratest** `test_rate_is_limited`: `FakeSource` liefert im Takt `CAM_FPS` (vorher auf schnellen Rechnern Fehlschlag ohne Codefehler).
 
-Vom Projektinhaber beauftragt („Fehler suchen, doppelten Code und Vereinfachungen, beheben“; danach „den gesamten Code, dazu Effizienz und ob eine andere Sprache
-lohnt, alles in CLAUDE.md festhalten“). Zwei Durchgänge: zuerst Fahrcode, Navigation, Simulation, Python-Teil der Webseite, `main.py`, `call.py`, `config.py`, Aufzeichnung und
-Nachrechnen; im zweiten Durchgang auch alle JavaScript-Dateien, `vision/` und alle Werkzeuge in `tools/`. Behoben (damals 348 Tests grün, pyflakes nur die gewollten Re-Exporte; Stand danach siehe „Funde behoben, Ausfallsicherheit“):
-- **Gyro-Sollrichtung bei 90°-Drehung ohne Gyro-Wert** (`RealRobot._rotate`): lieferte das Gyro gerade `None` (eine Lesung ohne Antwort), drehte die Drehung nach
-  Encoder, `heading_ref` blieb aber stehen. Sobald das Gyro wieder Werte lieferte, lag die Sollrichtung 90° daneben, und die Lenkung nach Gyro sowie das Geradedrehen am Kachelende
-  zogen bis zu `GYRO_FIX_MAX_DEG` je Kachel in die alte Richtung. Jetzt dreht `heading_ref` bei `snap` auch ohne Gyro-Wert mit (nur wenn sie schon gesetzt ist).
-  Test `test_snap_turn_without_gyro_value_still_turns_heading_ref`.
-- **Alte Ankunftsmessung nach einem Rückzug** (`RealRobot.forward`): schlug die Fortschrittsprüfung fehl und folgte ein Rückzug, blieb deren Messung `arrived` stehen. Lag
-  die nächste Ankunft unter `PROGRESS_MIN_CM` (z.B. nach dem 2. Rückzug, die Strecke beginnt bei 0), übernahm `_settle` diesen veralteten Abstand. Jetzt wird `arrived` beim
-  Rückzug gelöscht und `_settle` misst neu. Aufzeichnungen, in denen genau das vorkam, rechnen sich nur noch mit dem im Kopf genannten Git-Stand nach.
-- **Generator, schwarze Kacheln** (`simulation/maze_generator.generate`): bei Schwierigkeit 1/2 wurde eine Anzahl über 3 (z.B. 4) auf 3 gekürzt. Jetzt kommen die Zusatzkacheln
-  nur unter 3 dazu, mehr bleibt unverändert. Test `test_more_black_than_official_is_kept`.
-- **Kameratest** `test_rate_is_limited`: die nachgebaute Kamera lieferte ohne Takt, 200 Bilder waren auf schnellen Rechnern vor Ende der Wartezeit aufgebraucht (Fehlschlag
-  ohne Codefehler). `FakeSource` liefert jetzt im Takt `CAM_FPS`.
-- **Doppelter Code zusammengefasst** (Verhalten gleich): `maze_map.wall_follow_tiles` (Wandfolgen links/rechts für `MazeMap.linear_tiles` und `SimWorld.linear_tiles`),
-  `hardware.gyro.status_of` (Statusmeldung für `Gyro` und `SimGyro`), `HeadingEstimate.degrees` nutzt `fit_slope` (bitgleich), `Explorer._execute` L/R in einem Zweig, Ende von
-  `Explorer._explore` ohne doppelte Abfrage, `estimate_time` vereinfacht, `SimSession.load` rechnet die erreichbaren Kacheln nur einmal.
-- **Entfernt (unbenutzt):** `RealRobot._float_state`, vier ungenutzte `l, r = self.encoders` in `forward` (reines Attribut, keine Hardware-Lesung: das Nachrechnen
-  bleibt 1:1). `ColorSensor.read_floor` ist ebenfalls unbenutzt (der Fahrcode misst über `RealRobot._measure_floor`), **bleibt aber auf Wunsch des Projektinhabers**
-  (kurz entfernt, am 2026-12-02 wiederhergestellt, samt `FakeColor.read_floor`).
+**Doppelter Code zusammengefasst / entfernt (Verhalten gleich):** `maze_map.wall_follow_tiles`, `hardware.gyro.status_of`, `HeadingEstimate.degrees` über `fit_slope`, `Explorer._execute`
+(L/R ein Zweig), `estimate_time`, `SimSession.load`; entfernt `RealRobot._float_state` und vier ungenutzte `l, r = self.encoders` in `forward` (reines Attribut, Nachrechnen bleibt 1:1).
+`ColorSensor.read_floor` ist unbenutzt, **bleibt aber auf Wunsch des Projektinhabers** (samt `FakeColor.read_floor`).
 
-- **Zweiter Durchgang, behoben:** Webseite `framePose` (`web/common.js`) rechnete die Bewegung während einer Fahrt mit fest 30 cm je Kachel, jetzt mit dem gemessenen
-  Kachelraster aus dem Zustand (`sensors.tile_cm`, ältere Aufzeichnungen ohne den Wert: 30; nur Anzeige). `web/app.js` prüft die gespeicherte Ansicht mit `Object.hasOwn`
-  (ein manipulierter Wert wie „toString“ brach den Start der Seite ab). `tools/cam_review.py sheet --events` ohne Ereignisse meldete fälschlich „Keine Kamerabilder“, die
-  unbenutzte Variable `rest` ist weg. `tools/media_crypt.py upload` brach ohne `logs/` (frischer Klon) mit Traceback ab. `tools/test_ultrasonic.py` nutzt `NAMES` aus
-  `hardware/ultrasonic.py` statt einer Kopie. Browser-Test (alle fünf Reiter, Simulation gestartet): keine JS-Fehler, nur die üblichen 503 von `/api/network` ohne nmcli.
+### Ausfallsicherheit (Grundsatz: keine Kaskade, alles wird einzeln neu eingerichtet)
 
-Gefunden, **nicht behoben** (Entscheidung Projektinhaber, Regel 4), siehe „Offene Fragen“ (offen.md): „Fehlerfunde aus der Durchsicht am 2026-12-02“.
+Jedes Teil behandelt seine Fehler selbst, liefert einen sicheren Ersatzwert (meist None) statt einer Ausnahme und richtet sich gedrosselt und ohne zu warten neu ein; der Konstruktor
+wirft nur, wenn eine Bibliothek fehlt oder die Einstellungen ungültig sind. Fehlertexte stehen in `fault` und als Warnung auf der Webseite. Wo der Fahrcode ohne den Wert nicht weiter
+kann, wartet er auf der Stelle (Taster und Zeitlimit wirken weiter, die Wartezeit zählt nicht für den Stillstandswächter: `_HoldClock`).
+- **Motoren (BrickPi3):** ein Wiederholversuch je Zugriff, nach `MOTOR_FAIL_RECONNECT` (3) Fehlern neu verbinden (höchstens alle `MOTOR_RETRY_S`). `positions()` liefert None,
+  `RealRobot._wait_for_motors` hält an (Trace `motoren_weg`/`motoren_zurück`). Akku None: letzter Wert bleibt.
+- **Farbsensor:** I2C-Fehler oder lauter Nullen → None (Boden gilt als normal), neu einrichten nach `COLOR_RETRY_S`; klare Meldung, wenn smbus2 fehlt; `tools/calibrate_color.py` überspringt fehlende Messungen.
+  Unlesbare `data/colors.json`: Warnung, Boden gilt als weiß (`load_calibration`).
+- **Ultraschall:** lgpio-Fehler → None (wie kein Echo), Pins nach `US_RETRY_S` neu belegt. Alle drei blind: er wartet (Trace `ultraschall_blind`/`ultraschall_zurück`, siehe fahrcode.md).
+- **Gyro:** FIFO-Überlauf oder keine Messungen mehr (`GYRO_STALL_S`) → einmal `GAP`, sofortiger FIFO-Neustart. Fehlt der Sensor oder antwortet er `GYRO_FAIL_SETUP` (20) Abfragen lang
+  nicht, richtet `poll` ihn schrittweise neu ein (Versuch alle `GYRO_RETRY_S`, Reset `GYRO_RESET_S`), danach `GAP`. `RealRobot` legt nach `GAP` die Sollrichtung neu fest, wenn die
+  Motoren in der Lücke liefen (Trace `gyro_neustart`).
+- **Taster:** lassen sie sich nicht anlegen, läuft alles andere, `wait_for` versucht es alle `HARDWARE_RETRY_S` wieder.
+- **`main.py`:** Teile einzeln anlegen, nur fehlende neu versuchen; der Arbeits-Thread fängt jede Ausnahme; ein unerwarteter Fehler im Lauf führt bis `RUN_ERROR_RETRIES` (2) mal
+  zu `robot.recover()` (Motoren aus, Werte der Aktion verwerfen, Gyro-Sollrichtung bleibt) und `explorer.recover()` (Plan verwerfen, Kachel neu messen), danach „Fehler, …“.
+  Sensorfehler im Stand (`wait_for`) beenden den Thread nicht (Text in `error`, Taster laufen weiter). Akku/Motorleistung nur Anzeige (Warnung statt Abbruch, vor der ersten Messung `null`).
+  Beenden während Lack of Progress oder „Fertig“ beendet den Lauf wie K2 (`flow lop_wait = stop`).
+- **Aufzeichnung:** lässt sich die Datei nicht anlegen, läuft der Lauf ohne; ein Schreibfehler beendet nur die Aufzeichnung (`RunLog.failed`, Warnung über `Recorder.problem()`).
+  `Recorder._wrap` reicht Schlüsselwortargumente durch und schreibt sie als `kw` mit (nur wenn vorhanden; `replay_run` prüft `kw` nicht).
+- **Kamera als eigener Prozess** (`vision/camera.py`, per spawn, erbt keine Threads/Sperren): der Kindprozess nimmt auf, wertet aus, kodiert und schreibt die `.cam`-Datei; der Aufpasser
+  `CameraFeed` reicht Bilder an die Webseite, schreibt die Indexzeilen ins Lauf-Log und startet den Prozess neu, wenn er abstürzt oder `CAM_HANG_S` (10 s) schweigt (Start darf
+  `CAM_START_S` = 20 s dauern, Wiederholung nach `CAM_RETRY_S`). Die Aufzeichnung hängt dann an dieselbe Datei an, jedes Bild steht vor seiner Indexzeile auf der Platte.
+  Das Kind ignoriert Strg+C, schließt bei SIGTERM sauber ab und endet mit dem Roboterprogramm. **OpenCV nicht eingebaut** (numpy 1,45 ms je Bild; neue Bibliothek ohne Gewinn).
+- **Nachrechnen:** None-Ergebnisse und `GAP` sind normale Rückgabewerte (aufgezeichnet, beim Nachrechnen wieder geliefert). Neue Traces: `motoren_weg`, `motoren_zurück`,
+  `ultraschall_blind`, `ultraschall_zurück`, `gyro_neustart`. Ältere Aufzeichnungen rechnen sich nur mit dem Git-Stand im Kopf nach (anderes Verhalten: Kachelmedian, Blau/Checkpoint nach Korrektur, Warten statt Abbruch).
 
-## Funde behoben, Ausfallsicherheit, Kamera-Prozess, Tests (2026-12-02, Vorgabe Projektinhaber)
-
-Auftrag: die offenen Funde der Durchsicht beheben; „alles, was ausfallen kann, darf keine Kaskade auslösen und wird einzeln neu gestartet“ (für alle Sensoren, Motoren usw.);
-die Kamera als eigenen Prozess; die Tests mit Simulationsuhr und parallel startbar. Commits `4b7090d` bis `01dda92` auf `claude/funny-brown-kabn1j`.
-- **Positionskorrektur und Blau/Checkpoint** (`Explorer._arrived`): auch nach einer Korrektur per Wandmuster wartet er auf einer blauen Kachel und merkt sich einen
-  Checkpoint (vorher übersprungen, weil `_forward` sofort neu plante). Tests `corrected_onto…` in `test_explorer`.
-- **Kalibrierter Ultraschall nie negativ:** `max(0, Faktor · gemessen + Versatz)`.
-- **Kachelmessung:** `TILE_SAMPLES` 3 → 10 Messungen, Median (`statistics.median`).
-- **Webseite:** die Warteschlange je Browser fasst höchstens `QUEUE_MAX` (500) Nachrichten; ist sie voll oder scheitert das Senden, wird der Browser abgemeldet (Warnung
-  im Log, Verbindung zu), statt dass die Schlange ohne Grenze wächst. Test `BrowserQueueTest`.
-- **`tools/test_motors.py drehen`** dreht rein nach Encoder (`_rotate_encoder(90)`): kein Zentrieren, keine Stufendrehung, kein Gyro.
-- **Ausfallsicherheit, Grundsatz:** Jedes Teil behandelt seine Fehler selbst, liefert einen sicheren Ersatzwert (meist None) statt einer Ausnahme und richtet sich
-  gedrosselt und ohne zu warten neu ein; der Konstruktor wirft nur, wenn eine Bibliothek fehlt (oder die Einstellungen ungültig sind). Fehlertexte stehen in `fault` und
-  als Warnung auf der Webseite. Wo der Fahrcode ohne den Wert nicht weiter kann, wartet er auf der Stelle (Taster und Zeitlimit wirken weiter, die Wartezeit zählt nicht
-  für den Stillstandswächter: `_HoldClock`).
-  - **Motoren (BrickPi3):** ein Wiederholversuch je Zugriff, nach `MOTOR_FAIL_RECONNECT` (3) Fehlern hintereinander neu verbinden (höchstens alle `MOTOR_RETRY_S`).
-    `positions()` liefert dann None, `RealRobot._wait_for_motors` hält an (Trace `motoren_weg`/`motoren_zurück`, Aktion „BrickPi3 antwortet nicht, wartet“).
-    Akku None: der letzte Wert bleibt.
-  - **Farbsensor:** Fehler am I2C oder lauter Nullen (Sensor zurückgesetzt) → None (Boden gilt als normal), neu einrichten nach `COLOR_RETRY_S`, die erste Messung danach
-    kommt erst nach der Integrationszeit (kein Warten); klare Meldung, wenn smbus2 fehlt; `tools/calibrate_color.py` überspringt fehlende Messungen.
-  - **Ultraschall:** lgpio-Fehler → None (wie kein Echo), die Pins werden nach `US_RETRY_S` neu belegt, der Messtakt bleibt. Alle drei blind: er wartet (siehe
-    „Ultraschall komplett ausgefallen erkennen“, Trace `ultraschall_blind`/`ultraschall_zurück`).
-  - **Gyro:** FIFO-Überlauf oder keine Messungen mehr (Sensor zurückgesetzt, `GYRO_STALL_S`) → einmal `GAP`, sofortiger Neustart des FIFO (nach dem Neueinrichten erst
-    nach `GYRO_WAKE_S`). Fehlt der Sensor beim Start oder antwortet er `GYRO_FAIL_SETUP` (20) Abfragen lang nicht, richtet `poll` ihn schrittweise neu ein (Kennung, Reset
-    `GYRO_RESET_S`, Einstellen; Versuch alle `GYRO_RETRY_S`), danach `GAP`. `RealRobot` legt nach `GAP` die Sollrichtung neu fest, wenn die Motoren in der Lücke liefen
-    (wie nach Lack of Progress, Trace `gyro_neustart`), sonst gilt sie weiter. Vorher blieb das Gyro nach einem Überlauf bis zum nächsten Lauf aus.
-  - **Taster:** lassen sie sich nicht anlegen, läuft alles andere, `wait_for` versucht es alle `HARDWARE_RETRY_S` wieder (Warnung).
-  - **`main.py`:** Teile einzeln anlegen, nur fehlende werden neu versucht; der Arbeits-Thread fängt jede Ausnahme (stirbt nie mehr); ein unerwarteter Fehler im Lauf
-    führt bis `RUN_ERROR_RETRIES` (2) mal zu `robot.recover()` (Motoren aus, Werte der abgebrochenen Aktion verwerfen, Gyro-Sollrichtung bleibt) und `explorer.recover()`
-    (Plan verwerfen, Kachel neu messen), dann geht der Lauf mit der Karte weiter; danach endet er wie vorher mit „Fehler, …“.
-  - **Aufzeichnung:** lässt sich die Datei nicht anlegen, läuft der Lauf ohne Aufzeichnung (vorher starb der Arbeits-Thread); ein Schreibfehler beendet nur die
-    Aufzeichnung (`RunLog.failed`, nimmt danach nichts mehr an, kein Speicher läuft voll); Warnung über `Recorder.problem()`.
-  - **Kamera als eigener Prozess** (`vision/camera.py`, Start per spawn, erbt keine Threads und Sperren des Roboterprogramms): der Kindprozess nimmt auf, wertet aus, kodiert
-    und schreibt die `.cam`-Datei; der Aufpasser-Thread `CameraFeed` reicht Bilder an die Webseite weiter, schreibt die Indexzeilen ins Lauf-Log und startet den Prozess neu,
-    wenn er abstürzt oder `CAM_HANG_S` (10 s) schweigt (Start darf `CAM_START_S` = 20 s dauern), nach `CAM_RETRY_S`. Die Aufzeichnung hängt dann an dieselbe Datei an
-    (`off` stimmt weiter), jedes Bild steht auf der Platte, bevor seine Indexzeile geschickt wird. Die `CAM_*`-Einstellungen gehen beim Start mit. Der Kindprozess ignoriert
-    Strg+C, schließt bei SIGTERM sauber ab und endet, wenn das Roboterprogramm weg ist. Schnittstelle für `main.py` unverändert. **OpenCV nicht eingebaut:** die
-    numpy-Auswertung braucht 1,45 ms je Bild; OpenCV wäre eine neue Bibliothek auf dem Pi ohne Gewinn, sinnvoll erst bei schwererer Bildverarbeitung (Kamera fährt mit).
-- **Nachrechnen:** None-Ergebnisse (Motoren, Farbsensor) und `GAP` sind normale Rückgabewerte, werden aufgezeichnet und beim Nachrechnen wieder geliefert
-  (`tools/replay_run.py`). Neue Traces: `motoren_weg`, `motoren_zurück`, `ultraschall_blind`, `ultraschall_zurück`, `gyro_neustart`. Aufzeichnungen vor diesen
-  Änderungen rechnen sich nur mit dem im Kopf genannten Git-Stand nach (anderes Verhalten: Kachelmedian, Blau/Checkpoint nach Korrektur, Warten statt Abbruch).
-- **Tests:** `tests/fakes.SimClock` (gehört zum `Body`; `make_robot`/`robot_for` geben sie dem Roboter): die Fahrcode-Tests warten nicht mehr in echter Zeit (`test_robot`
-  36 → 1,4 s, `test_gyro` 6 → 0,01 s); Rechenzeit zählt nicht mehr als Fahrzeit, Tastendrücke kommen mit `clock.at` zur Simulationszeit. `python3 -m tests.parallel`
-  verteilt die Testmethoden auf alle Kerne (langsame Module zuerst): 393 Tests in ca. 21 s, nacheinander ca. 70 s (die Kameratests starten echte Prozesse).
-  Die gzip-Stufe der Aufzeichnung bleibt 6 (gemessen, lohnt nicht, siehe „Effizienz“).
-- Geprüft: alle Tests grün, pyflakes ohne neue Meldungen, Browser-Test (alle fünf Reiter, Simulation gestartet) ohne JS-Fehler, `main.py` startet ohne Hardware und
-  beendet sich mit Strg+C sauber (kein Kamera-Prozess bleibt übrig). **Nicht auf dem echten Roboter geprüft**, besonders: Neueinrichten des Gyros, Neuverbindung des
-  BrickPi3, Kamera-Prozess mit picamera2 auf dem Pi (Startdauer, Speicher).
+**Tests:** `tests/fakes.SimClock` (gehört zum `Body`): Fahrcode-Tests warten nicht mehr in echter Zeit (`test_robot` 36 → 1,4 s); `python3 -m tests.parallel` verteilt die Methoden auf alle Kerne
+(434 Tests ca. 17–21 s, nacheinander ca. 60–70 s; die Kameratests starten echte Prozesse). **Nicht auf dem echten Roboter geprüft:** Neueinrichten des Gyros, Neuverbindung des BrickPi3,
+Kamera-Prozess mit picamera2 (Startdauer, Speicher).
 
 ## Effizienz und Programmiersprache (Messung 2026-12-02, Vorgabe Projektinhaber: „wo gibt es Gewinne, lohnt eine effizientere Sprache?“)
 
@@ -142,7 +96,7 @@ Gemessen im Cloud-Container (x86, 4 Kerne, Xeon 2,1 GHz); der Pi 5 ist grob 2–
   - Kamera nur auswerten, wenn das Ergebnis gebraucht wird (Zuschauer auf der Webseite oder Bild für die Aufzeichnung): heute 15 Auswertungen je Sekunde, ohne Zuschauer
     genutzt 1 (Debug) bzw. 5 (normal), `CameraFeed.detections` liest niemand. Spart auf dem Pi ca. 2 % eines Kerns. Ändert den Bewegungswert (Vergleich mit dem vorigen
     ausgewerteten statt dem vorigen Bild). Hinfällig, sobald die Kamera mitfährt (Stufe 1–4).
-  - ~~Kamera als eigener Prozess~~ und ~~Tests mit simulierter Uhr~~: **umgesetzt** am 2026-12-02 (Vorgabe Projektinhaber), siehe „Funde behoben, Ausfallsicherheit“.
+  - ~~Kamera als eigener Prozess~~ und ~~Tests mit simulierter Uhr~~: **umgesetzt** am 2026-12-02 (Vorgabe Projektinhaber), siehe „Ausfallsicherheit“.
     Für aufwendigere Bildverarbeitung später OpenCV (`python3-opencv`) statt eigener numpy-Schleifen.
   - Simulationsmatrizen: schon heute auf die 4 Kerne verteilbar; PyPy könnte die reine Python-Simulation weiter beschleunigen (nicht geprüft).
   - Gemessen und **nicht lohnend:** gzip-Stufe der Aufzeichnung 6 → 1 spart ca. 0,13 s Rechenzeit je Lauf bei 22 % größeren Dateien; `orjson` statt `json` wäre eine
