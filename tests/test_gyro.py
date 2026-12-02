@@ -141,11 +141,10 @@ class GyroDeviceTest(unittest.TestCase):
     def make(self, who=0x68):
         self.bus = FakeSMBus(who)
         self.clock = FakeTime()
-        patch = mock.patch.object(gyro_mod, "time", self.clock)
-        patch.start()
-        self.addCleanup(patch.stop)
-        with mock.patch.object(gyro_mod, "SMBus", lambda n: self.bus):
-            return Gyro()
+        for patch in (mock.patch.object(gyro_mod, "time", self.clock), mock.patch.object(gyro_mod, "SMBus", lambda n: self.bus)):
+            patch.start()                               # das Gyro öffnet den Bus beim Neueinrichten selbst wieder
+            self.addCleanup(patch.stop)
+        return Gyro()
 
     def settled(self) -> Gyro:
         """Gyro mit gültigem Nullpunkt (Ruhe, Motoren aus)."""
@@ -237,9 +236,60 @@ class GyroDeviceTest(unittest.TestCase):
         self.assertIsNotNone(g.poll(True))
         self.assertEqual(g.fault, "")
 
-    def test_wrong_who_am_i(self):
-        with self.assertRaises(RuntimeError):
-            self.make(who=0x12)
+    def test_wrong_who_am_i_sets_up_later(self):
+        g = self.make(who=0x12)                         # kein Fehler beim Anlegen, das Gyro richtet sich später selbst ein
+        self.assertIn("Kennung", g.fault)
+        self.assertIsNone(g.poll(False))
+        self.bus.regs[0x75] = 0x68
+        self.assertIsNone(g.poll(False))                # Sperrzeit GYRO_RETRY_S
+        self.come_up(g)
+
+    def come_up(self, g):
+        """Nach der Sperrzeit: Kennung, Reset, Einstellen, FIFO-Start, jeweils ohne zu warten; danach misst es wieder."""
+        self.clock.advance(config.GYRO_RETRY_S)
+        self.assertIsNone(g.poll(False))                # Kennung geprüft, Reset läuft
+        self.assertIn((0x6B, 0x80), self.bus.writes)
+        self.assertIsNone(g.poll(False))                # Reset noch nicht durch
+        self.clock.advance(gyro_mod.GYRO_RESET_S)
+        self.assertEqual(g.poll(False), GAP)            # eingestellt: der Winkel beginnt neu
+        self.clock.advance(config.GYRO_WAKE_S)
+        self.assertIsNone(g.poll(False))                # FIFO gestartet
+        self.bus.push_dps([0.0] * (config.GYRO_SETTLE_SAMPLES + config.GYRO_STILL_SAMPLES))
+        self.assertAlmostEqual(g.poll(False), 0.0, places=6)
+        self.assertEqual(g.fault, "")
+
+    def test_absent_at_start_sets_up_later(self):
+        self.bus = FakeSMBus()
+        self.clock = FakeTime()
+        patch = mock.patch.object(gyro_mod, "time", self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+        opened = []
+
+        def smbus(n):
+            if not opened:
+                opened.append(n)
+                raise FileNotFoundError("/dev/i2c-1")   # Bus fehlt beim ersten Mal
+            return self.bus
+        with mock.patch.object(gyro_mod, "SMBus", smbus):
+            g = Gyro()
+            self.assertTrue(g.fault)
+            self.assertIsNone(g.poll(False))
+            self.come_up(g)
+
+    def test_lasting_silence_sets_up_again(self):
+        g = self.settled()
+        self.bus.fail = 10 ** 6                         # Sensor ab jetzt stumm (Kabel ab)
+        for _ in range(config.GYRO_FAIL_SETUP):
+            self.assertIsNone(g.poll(False))
+        self.assertIn("neu eingerichtet", g.fault)
+        self.assertIsNone(g.bus)                        # Bus geschlossen, Einrichtung gedrosselt
+        reads = self.bus.fail
+        for _ in range(50):
+            self.assertIsNone(g.poll(False))            # in der Sperrzeit kein Zugriff
+        self.assertEqual(self.bus.fail, reads)
+        self.bus.fail = 0
+        self.come_up(g)
 
     def test_no_smbus2(self):
         with mock.patch.object(gyro_mod, "SMBus", None):

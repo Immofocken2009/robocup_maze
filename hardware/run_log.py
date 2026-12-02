@@ -35,6 +35,8 @@ LOG_DIR = config.PROJECT_DIR / "logs"
 SUFFIX = ".jsonl.gz"
 FLUSH_S = 1.0       # so oft wird auf die Karte geschrieben (Strom weg: bis dahin lesbar)
 
+_logger = logging.getLogger(__name__)
+
 
 _PLAIN = (float, int, str, bool, type(None))     # genau diese Typen bleiben wie sie sind (nicht Unterklassen wie IntEnum oder numpy-Zahlen)
 
@@ -61,11 +63,14 @@ def jsonable(value):
 
 class RunLog:
     """Schreibt Einträge als JSON-Zeilen in eine gzip-Datei. Packen und Schreiben auf die Karte laufen in
-    einem eigenen Thread, damit die Regelschleife des Fahrcodes nie auf die SD-Karte wartet."""
+    einem eigenen Thread, damit die Regelschleife des Fahrcodes nie auf die SD-Karte wartet.
+    Schlägt das Schreiben fehl (Karte voll, nur lesbar), steht der Grund in `failed`, und ab dann wird nichts mehr
+    angenommen (kein Speicher läuft voll); der Lauf geht weiter."""
 
     def __init__(self, path: Path):
         path.parent.mkdir(exist_ok=True)
         self.path = path
+        self.failed = ""
         self._queue: queue.SimpleQueue[str | None] = queue.SimpleQueue()
         self._closed = False
         self._file = gzip.open(path, "wt", compresslevel=6, encoding="utf-8")
@@ -73,10 +78,28 @@ class RunLog:
         self._writer.start()
 
     def write(self, record: dict):
-        if not self._closed:
-            self._queue.put(_ENCODER.encode(record))
+        if self._closed or self.failed:
+            return
+        try:
+            line = _ENCODER.encode(record)
+        except (TypeError, ValueError) as e:        # z.B. Kreisbezug: Eintrag weglassen, statt den Fahrcode abzubrechen
+            line = _ENCODER.encode({"k": "log", "level": "ERROR", "text": f"Eintrag nicht speicherbar: {type(e).__name__}: {e}"})
+        self._queue.put(line)
 
     def _write_loop(self):
+        try:
+            self._write_lines()
+        except Exception as e:
+            self.failed = f"Aufzeichnung abgebrochen ({type(e).__name__}: {e}), der Lauf geht weiter"
+            _logger.error(self.failed)
+            try:
+                self._file.close()
+            except Exception:
+                pass
+            while self._queue.get() is not None:    # was noch kommt, verwerfen, bis close() das Ende schickt
+                pass
+
+    def _write_lines(self):
         synced = time.monotonic()
         while True:
             try:
@@ -140,6 +163,7 @@ class Recorder:
         self._last_state: dict[str, str] = {}
         self.closed = threading.Event()
         self.closed.set()
+        self.fault = ""                 # letzte Aufzeichnung ging nicht (anlegen oder schreiben); Lauf lief trotzdem
 
     # --- Einhängen ---------------------------------------------------------------
 
@@ -196,7 +220,13 @@ class Recorder:
     def start(self, path: Path | None = None, **head):
         """Neue Aufzeichnung (im Arbeits-Thread aufrufen)."""
         self.stop()
-        self.log = RunLog(path or LOG_DIR / f"{datetime.now():%Y-%m-%d_%H-%M-%S}{SUFFIX}")
+        self.fault = ""
+        try:
+            self.log = RunLog(path or LOG_DIR / f"{datetime.now():%Y-%m-%d_%H-%M-%S}{SUFFIX}")
+        except OSError as e:            # Karte voll, nur lesbar, ...: Lauf ohne Aufzeichnung statt gar kein Lauf
+            self.fault = f"Aufzeichnung nicht möglich ({type(e).__name__}: {e}), Lauf ohne Aufzeichnung"
+            _logger.error(self.fault)
+            return
         self.closed.clear()
         self._thread = threading.get_ident()
         self._t0 = self._time()
@@ -221,7 +251,14 @@ class Recorder:
         self.write("end", **end)
         log, self.log = self.log, None
         log.close()
+        if log.failed:
+            self.fault = log.failed     # bleibt als Warnung stehen bis zur nächsten Aufzeichnung
         self.closed.set()
+
+    def problem(self) -> str:
+        """Warnung für die Webseite: Aufzeichnung ging nicht oder brach ab ("" = alles gut)."""
+        log = self.log
+        return (log.failed if log is not None else "") or self.fault
 
     def recording(self) -> bool:
         return self.log is not None and not self._paused and threading.get_ident() == self._thread

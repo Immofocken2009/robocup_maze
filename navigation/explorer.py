@@ -61,8 +61,15 @@ class Explorer:
         self.mode = "Lack of Progress"
         self._log(f"Lack of Progress, weiter bei {self.pos}")
 
+    def recover(self):
+        """Nach einem unerwarteten Fehler mitten in einer Aktion: Plan verwerfen, die jetzige Kachel beim Weiterfahren neu messen.
+        Danach `resume`."""
+        self.planned = []
+        self.resense.add(self.pos)
+        self._log(f"Fehler, weiter bei {self.pos}")
+
     def resume(self):
-        """Nach Lack of Progress weiterfahren."""
+        """Nach Lack of Progress (oder `recover`) weiterfahren."""
         self.mode = "erkunden"
         if START not in self.maze.visited:
             self._sense_start()

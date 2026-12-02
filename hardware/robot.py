@@ -167,6 +167,16 @@ class RealRobot(RobotInterface):
         if self.gyro is not None:
             self.gyro.restart()                 # FIFO neu: Lack of Progress dauert länger, als der FIFO puffert
 
+    def recover(self):
+        """Nach einem unerwarteten Fehler mitten in einer Aktion: Motoren aus, die Werte der abgebrochenen Aktion gelten nicht mehr
+        (wie `relocated`, aber die Gyro-Sollrichtung bleibt: niemand hat ihn umgesetzt)."""
+        self._float()
+        self._wall_values = None
+        self.rear_free_cm = None
+        self.front_free_cm = None
+        self._front_fresh = None
+        self.motion = None
+
     def interrupt(self, reason: str):
         """Von einem anderen Thread: laufende Aktion abbrechen ('stop' oder 'lop')."""
         self._interrupt = reason

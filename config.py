@@ -244,6 +244,8 @@ GYRO_BIAS_ALPHA = 0.3           # Nullpunkt wird mit diesem Anteil zum neuen Fen
 GYRO_SETTLE_SAMPLES = 20        # nach dem Abschalten der Motoren so viele Messungen (0,2 s) abwarten, bevor der Stand gilt
 GYRO_STALL_S = 0.1              # so lange keine Messung im FIFO (sonst 200 je Sekunde) = Sensor neu einrichten (z.B. nach Spannungseinbruch zurückgesetzt)
 GYRO_WAKE_S = 0.05              # nach dem Neueinrichten so lange warten, bevor der FIFO startet (Datenblatt: Gyro braucht ca. 30 ms zum Anlaufen)
+GYRO_RETRY_S = 1.0              # antwortet das Gyro nicht (fehlt, Wackelkontakt): so oft neu einrichten (je Versuch 3 kurze Zugriffe, kein Warten)
+GYRO_FAIL_SETUP = 20            # so viele Abfragen hintereinander ohne Antwort: ganz neu einrichten statt nur weiter abzufragen
 GYRO_TURN_LEAD_DEG = 1.0        # Drehen: so früh vor dem Ziel stromlos schalten (Ausrollen), wird aus den letzten Drehungen gelernt
 GYRO_TURN_LEAD_MAX_DEG = 4.0
 GYRO_TURN_TOL_DEG = 1.0         # Drehung endet höchstens so weit neben dem Ziel, sonst eine Nachkorrektur
@@ -370,8 +372,10 @@ ROBOT_LINK_RETRY_S = 2.0    # Webseite nicht erreichbar: so oft neu versuchen
 ROBOT_PUBLISH_S = 0.1       # höchstens so oft Daten an die Webseite schicken
 IDLE_SENSOR_S = 0.3         # im Stand die Sensoren so oft lesen (für die Anzeige)
 HARDWARE_RETRY_S = 5.0      # Hardware antwortet nicht: so oft neu versuchen
+RUN_ERROR_RETRIES = 2       # unerwarteter Fehler im Lauf (Programmfehler): so oft mit der Karte weiterfahren, dann Lauf beenden
 HARDWARE_WAIT_S = 0.1       # im Lauf: antwortet ein Teil nicht (BrickPi3), so oft neu nachsehen, bis es wieder da ist (der Roboter wartet an Ort und Stelle)
 US_BLIND_RETRY_S = 0.5      # alle Ultraschallsensoren ohne Echo: so oft neu messen, bis einer wieder antwortet (der Roboter steht so lange)
+US_RETRY_S = 1.0            # GPIO für den Ultraschall nicht nutzbar (lgpio-Fehler): so oft die Pins neu einrichten
 BATTERY_LOW_V = 9.0         # darunter Warnung auf der Webseite
 BATTERY_READ_S = 1.0        # Akkuspannung so oft lesen
 

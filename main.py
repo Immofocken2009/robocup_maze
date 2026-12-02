@@ -51,6 +51,7 @@ def competition(robot: RealRobot, explorer: Explorer, wait_lop, on_status=lambda
     robot.start_clock(config.CALIBRATION_TIME_S if calibrate else 0.0)
     on_status("running")
     resume = stopped = False
+    errors = 0
     while True:
         try:
             if resume:
@@ -79,8 +80,13 @@ def competition(robot: RealRobot, explorer: Explorer, wait_lop, on_status=lambda
             break
         except Exception:
             log.exception("Fehler im Lauf")
-            explorer.mode = "Fehler, siehe Aufzeichnung oder journalctl -u robocup-robot"
-            break
+            errors += 1
+            if errors > config.RUN_ERROR_RETRIES:
+                explorer.mode = "Fehler, siehe Aufzeichnung oder journalctl -u robocup-robot"
+                break
+            robot.recover()             # Karte bleibt, die jetzige Kachel wird neu gemessen, dann geht der Lauf weiter
+            explorer.recover()
+            resume = True
     robot.motors.float()
     robot.clear_interrupt()
     return stopped
@@ -96,7 +102,9 @@ class RobotProgram:
         self.robot: RealRobot | None = None
         self.explorer: Explorer | None = None
         self.buttons: Buttons | None = None
-        self._parts: list = []
+        self.button_warning: str | None = None  # Taster nicht nutzbar (wird alle HARDWARE_RETRY_S neu versucht)
+        self._buttons_t = 0.0
+        self._parts: dict = {}                  # angelegte Hardware-Teile (Name -> Objekt), fehlende werden einzeln neu versucht
         self.battery: float | None = None
         self._battery_t = 0.0
         self.motor_power: list = [None, None]
@@ -137,6 +145,8 @@ class RobotProgram:
                     return function
             except queue.Empty:
                 pass
+            if self.button_warning and time.monotonic() - self._buttons_t >= config.HARDWARE_RETRY_S:
+                self._init_buttons()
             try:
                 with self.rec.paused():         # nur Anzeige, gehört nicht zum Lauf
                     self.robot.poll_sensors()
@@ -154,26 +164,34 @@ class RobotProgram:
     def worker(self):
         while not self._init_hardware():
             time.sleep(config.HARDWARE_RETRY_S)
-        new_run = False
-        while True:
-            if self.closing:
-                return
-            if not new_run:
-                self.status = "start"
-                self.explorer = None
-                self.robot.reset()
-                self.robot.set_action("wartet auf K1")
-                self.publish(force=True)
-                self.wait_for("start")
-                calibrate = self.double_press()
-            if self._run(calibrate):        # K2: zurück in den Zustand wie nach dem Booten
+        new_run = calibrate = False
+        while not self.closing:
+            try:                            # ein unerwarteter Fehler darf den Arbeits-Thread nie beenden (sonst reagiert nichts mehr)
+                new_run, calibrate = self._cycle(new_run, calibrate)
+            except Exception as exc:
+                log.exception("Arbeits-Thread")
+                self.error = f"{type(exc).__name__}: {exc}"
                 new_run = False
-                continue
-            self.robot.set_action("steht")
+                time.sleep(1.0)
+
+    def _cycle(self, new_run: bool, calibrate: bool) -> tuple[bool, bool]:
+        """Auf K1 warten (außer es wurde schon gestartet), einen Lauf fahren, danach auf K1/K2 warten."""
+        if not new_run:
+            self.status = "start"
+            self.explorer = None
+            self.robot.reset()
+            self.robot.set_action("wartet auf K1")
             self.publish(force=True)
-            new_run = self.wait_for("start", "stop") == "start"
-            if new_run:
-                calibrate = self.double_press()
+            self.wait_for("start")
+            if self.closing:
+                return False, False
+            calibrate = self.double_press()
+        if self._run(calibrate):            # K2: zurück in den Zustand wie nach dem Booten
+            return False, False
+        self.robot.set_action("steht")
+        self.publish(force=True)
+        new_run = self.wait_for("start", "stop") == "start"
+        return new_run, new_run and self.double_press()
 
     def double_press(self) -> bool:
         """Nach dem ersten K1: kommt innerhalb von START_DOUBLE_S ein zweites K1, zählen die 40 s Kalibrierzeit
@@ -188,29 +206,48 @@ class RobotProgram:
         return False
 
     def _init_hardware(self) -> bool:
+        """Teile einzeln anlegen. Die Klassen werfen nur, wenn eine Bibliothek fehlt (fehlende oder wackelnde Hardware melden sie
+        selbst und richten sich später neu ein); dann bleiben die anderen Teile angelegt, nur das fehlende wird neu versucht."""
         self.status = "error"
-        try:
-            for part in (Motors, Ultrasonic, ColorSensor):
-                self._parts.append(part())
-            motors, us, color = self._parts
-            gyro = self._init_gyro()
-            self.robot = RealRobot(motors, us, color, on_change=self.publish, clock=Clock(),
-                                   settings_file=config.SETTINGS_FILE, gyro=gyro)
-            self.rec.attach(self.robot)
-            self.buttons = Buttons(self.on_button)
-        except Exception as exc:
-            self.error = f"{type(exc).__name__}: {exc}"
+        missing = []
+        for name, make in (("motors", Motors), ("us", Ultrasonic), ("color", ColorSensor)):
+            if name not in self._parts:
+                try:
+                    self._parts[name] = make()
+                except Exception as exc:
+                    missing.append(f"{make.__name__}: {type(exc).__name__}: {exc}")
+        if missing:
+            self.error = "; ".join(missing)
             log.error("Hardware: %s", self.error)
-            self.robot = None
-            self._close_parts()
             self.publish(force=True)
             return False
+        gyro = self._init_gyro()
+        self.robot = RealRobot(self._parts["motors"], self._parts["us"], self._parts["color"], on_change=self.publish,
+                               clock=Clock(), settings_file=config.SETTINGS_FILE, gyro=gyro)
+        self.rec.attach(self.robot)
+        self._init_buttons()
         self.error = None
         log.info("Hardware bereit")
         return True
 
+    def _init_buttons(self):
+        """Taster anlegen; geht es nicht (z.B. Pin belegt), läuft alles andere weiter und wait_for versucht es wieder."""
+        self._buttons_t = time.monotonic()
+        try:
+            self.buttons = Buttons(self.on_button)
+        except Exception as exc:
+            text = f"Taster nicht nutzbar ({type(exc).__name__}: {exc}), neuer Versuch"
+            if text != self.button_warning:
+                log.error(text)
+            self.button_warning = text
+            return
+        if self.button_warning:
+            log.info("Taster wieder nutzbar")
+        self.button_warning = None
+
     def _init_gyro(self) -> Gyro | None:
-        """Gyro anlegen; fehlt es, fährt der Roboter ohne (Warnung auf der Webseite, K1 startet trotzdem)."""
+        """Gyro anlegen. Fehlt nur der Sensor, richtet es sich später selbst ein; fehlt die Bibliothek, fährt der Roboter ohne
+        (Warnung auf der Webseite, K1 startet trotzdem)."""
         self.gyro_warning = None
         if not config.GYRO_ENABLED:
             return None
@@ -220,7 +257,7 @@ class RobotProgram:
             self.gyro_warning = f"{config.GYRO_WARN_NO_DEVICE} ({type(exc).__name__}: {exc})"
             log.warning("Gyro: %s", self.gyro_warning)
             return None
-        self._parts.append(gyro)            # wird mit den anderen Teilen geschlossen
+        self._parts["gyro"] = gyro          # wird mit den anderen Teilen geschlossen
         return gyro
 
     def _run(self, calibrate: bool) -> bool:
@@ -276,12 +313,12 @@ class RobotProgram:
             self.buttons.close()
 
     def _close_parts(self):
-        for part in reversed(self._parts):
+        for part in reversed(list(self._parts.values())):
             try:
                 part.close()
             except Exception:
                 log.exception("Beim Schließen von %s", type(part).__name__)
-        self._parts = []
+        self._parts = {}
 
     # --- Zustand an die Webseite ---------------------------------------------------
 
@@ -322,6 +359,10 @@ class RobotProgram:
                          "cpu_hot": fan.temp is not None and fan.temp >= config.CPU_HOT_C}
         if fan.warning:
             msg["warnings"].append(fan.warning)
+        if self.button_warning:
+            msg["warnings"].append(self.button_warning)
+        if self.rec.problem():
+            msg["warnings"].append(self.rec.problem())
         if self.camera:
             msg["warnings"] += self.camera.warnings()
         if msg["system"]["cpu_hot"]:
@@ -330,8 +371,12 @@ class RobotProgram:
             try:                # nur Anzeige: ein Lesefehler am BrickPi3 darf den Lauf nicht abbrechen, letzte Werte bleiben
                 if time.monotonic() - self._battery_t > config.BATTERY_READ_S:
                     self._battery_t = time.monotonic()
-                    self.battery = r.motors.battery()
-                self.motor_power = list(r.motors.power())
+                    value = r.motors.battery()          # None = BrickPi3 antwortet gerade nicht (Motors meldet das selbst)
+                    if value is not None:
+                        self.battery = value
+                power = list(r.motors.power())
+                if None not in power:
+                    self.motor_power = power
                 self.brick_warning = None
             except Exception as exc:
                 if self.brick_warning is None:
@@ -344,6 +389,10 @@ class RobotProgram:
                        sensors={**r.sensors(), "battery": round(battery, 2) if battery is not None else None,
                                 "motor_power": self.motor_power},
                        battery_low=low)
+            for part, prefix in ((r.motors, ""), (r.us, ""), (r.color, "Farbsensor: ")):
+                fault = getattr(part, "fault", "")     # Teil antwortet gerade nicht und richtet sich selbst neu ein
+                if fault:
+                    msg["warnings"].append(prefix + fault)
             if r.color.warning:
                 msg["warnings"].append(r.color.warning)
             if r.us.warning:

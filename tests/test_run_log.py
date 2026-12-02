@@ -166,6 +166,38 @@ class RunLogTest(unittest.TestCase):
         self.assertFalse(same)
         self.assertIn(f"t = {target['t']:.4f}", report)
 
+    def test_cannot_create_file_runs_without_recording(self):
+        """Durchsicht 2026-12-02: Karte voll oder nur lesbar: ließ sich die Datei nicht anlegen, starb der Arbeits-Thread (kein Lauf mehr)."""
+        blocked = Path(self.dir.name) / "datei"
+        blocked.write_text("")
+        explorer = record(blocked / "lauf.jsonl.gz")             # Elternordner ist eine Datei: Anlegen schlägt fehl
+        self.assertGreater(len(explorer.maze.visited), 3)        # der Lauf lief trotzdem
+        rec = Recorder()
+        rec.start(blocked / "x.jsonl.gz")
+        self.assertIsNone(rec.log)
+        self.assertIn("nicht möglich", rec.problem())
+        rec.write("io", src="x")                                 # nichts passiert
+        rec.stop()
+
+    def test_write_error_stops_recording_not_run(self):
+        """Schreibfehler mitten im Lauf: die Aufzeichnung endet, nimmt nichts mehr an (kein Speicher läuft voll), der Lauf geht weiter."""
+        rec = Recorder()
+        rec.start(self.path)
+        log = rec.log
+        log._file.write = mock.Mock(side_effect=OSError(28, "No space left on device"))
+        rec.write("io", src="a")
+        for _ in range(200):
+            if log.failed:
+                break
+            log._writer.join(0.01)
+        self.assertIn("abgebrochen", rec.problem())
+        for _ in range(1000):
+            rec.write("io", src="b")
+        self.assertEqual(log._queue.qsize(), 0)
+        rec.stop()
+        self.assertFalse(log._writer.is_alive())
+        self.assertIn("No space", rec.problem())                 # Warnung bleibt bis zur nächsten Aufzeichnung
+
     def test_cut_off_recording(self):
         """Strom weg mitten im Lauf: alles bis zum letzten Schreiben ist lesbar und rechnet nach."""
         record(self.path)

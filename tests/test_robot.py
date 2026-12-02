@@ -151,6 +151,11 @@ class HardwareWaitTest(unittest.TestCase):
             robot.forward(set())
 
 
+def main_module():
+    import main
+    return main
+
+
 class ProgramTest(unittest.TestCase):
     """main.RobotProgram ohne Hardware: Warten auf Taster, Anzeige-Zustand (nichts läuft im Hintergrund)."""
 
@@ -188,6 +193,82 @@ class ProgramTest(unittest.TestCase):
         program.closing = True
         with mock.patch.object(config, "IDLE_SENSOR_S", 0.05):
             self.assertEqual(program.wait_for("lop", "stop"), "stop")
+
+    def test_worker_survives_unexpected_error(self):
+        program = self.make()
+        program._init_hardware = lambda: True
+        calls = []
+
+        def cycle(new_run, calibrate):
+            calls.append(1)
+            if len(calls) == 1:
+                raise KeyError("Programmfehler")
+            program.closing = True
+            return False, False
+        program._cycle = cycle
+        with mock.patch.object(main_module().time, "sleep"), self.assertLogs("robot", "ERROR"):
+            program.worker()
+        self.assertEqual(len(calls), 2)                         # nach dem Fehler weiter
+        self.assertIn("Programmfehler", program.error)
+
+    def test_parts_are_created_one_by_one(self):
+        """Fehlt eine Bibliothek, bleiben die anderen Teile angelegt; nur das fehlende wird neu versucht."""
+        import main
+        program = self.make()
+        program.robot = None
+        made = []
+        tries = {"n": 0}
+
+        def part(name, fail_first=False):
+            def make(*args, **kwargs):
+                if fail_first and tries["n"] == 0:
+                    tries["n"] += 1
+                    raise RuntimeError("Bibliothek lgpio fehlt")
+                made.append(name)
+                return mock.Mock(calibration=None, warning=None, integration_s=0.01, fault="")
+            return make
+        with mock.patch.object(main, "Motors", part("motors")), mock.patch.object(main, "Ultrasonic", part("us", True)), \
+                mock.patch.object(main, "ColorSensor", part("color")), mock.patch.object(main, "RealRobot"), \
+                mock.patch.object(main, "Buttons"), mock.patch.object(config, "GYRO_ENABLED", False), \
+                mock.patch.object(program.rec, "attach"), self.assertLogs("robot", "ERROR"):
+            self.assertFalse(program._init_hardware())
+            self.assertIn("lgpio", program.error)
+            self.assertEqual(made, ["motors", "color"])
+            self.assertTrue(program._init_hardware())
+        self.assertEqual(made, ["motors", "color", "us"])      # Motoren und Farbsensor nicht doppelt angelegt
+        self.assertIsNone(program.error)
+
+    def test_buttons_are_retried(self):
+        import main
+        program = self.make()
+        attempts = []
+
+        def buttons(on_press):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise RuntimeError("GPIO belegt")
+            return mock.Mock()
+        with mock.patch.object(main, "Buttons", buttons), mock.patch.object(config, "HARDWARE_RETRY_S", 0.0), \
+                mock.patch.object(config, "IDLE_SENSOR_S", 0.01), self.assertLogs("robot", "ERROR"):
+            program._init_buttons()
+            self.assertIn("Taster", program.state_msg()["warnings"][0])
+            threading.Timer(0.1, program.presses.put, ["start"]).start()
+            program.wait_for("start")
+        self.assertEqual(len(attempts), 2)
+        self.assertIsNone(program.button_warning)
+        self.assertIsNotNone(program.buttons)
+
+    def test_part_faults_are_shown(self):
+        program = self.make()
+        program.robot.motors.fault = "BrickPi3 antwortet nicht (OSError: SPI)"
+        program.robot.color.fault = "keine Antwort (kein ACK)"
+        program.robot.motors.battery = lambda: None             # BrickPi3 antwortet nicht: letzter Wert bleibt
+        program.battery = 11.0
+        with mock.patch.object(config, "BATTERY_READ_S", 0.0):
+            msg = program.state_msg()
+        self.assertIn("BrickPi3 antwortet nicht (OSError: SPI)", msg["warnings"])
+        self.assertIn("Farbsensor: keine Antwort (kein ACK)", msg["warnings"])
+        self.assertEqual(msg["sensors"]["battery"], 11.0)
 
     def test_state_msg_survives_brickpi_read_error(self):
         program = self.make()
@@ -614,6 +695,66 @@ class RelocatedTest(unittest.TestCase):
 
         main.competition(robot, Explorer(), lambda: "lop")
         self.assertEqual(calls[:3], ["clear", "relocated", "lop"])
+
+
+class RunErrorTest(unittest.TestCase):
+    """Unerwarteter Fehler im Lauf (seit 2026-12-02): Karte bleibt, die Kachel wird neu gemessen, der Lauf geht weiter (höchstens
+    RUN_ERROR_RETRIES mal); der Arbeits-Thread stirbt nie."""
+
+    class Explorer:
+        def __init__(self, fails):
+            self.mode, self.fails, self.calls = "", fails, []
+
+        def run(self):
+            self.calls.append("run")
+            self._step()
+
+        def resume(self):
+            self.calls.append("resume")
+            self._step()
+
+        def _step(self):
+            if self.fails:
+                self.fails -= 1
+                raise ValueError("Programmfehler")
+            self.mode = "fertig"
+
+        def recover(self):
+            self.calls.append("recover")
+
+    def test_run_goes_on_after_error(self):
+        import main
+        robot = make_robot(Body(wall_cm=None))
+        explorer = self.Explorer(fails=config.RUN_ERROR_RETRIES)
+        with self.assertLogs("robot", "ERROR"):
+            self.assertFalse(main.competition(robot, explorer, lambda: "stop"))
+        self.assertEqual(explorer.mode, "fertig")
+        self.assertEqual(explorer.calls, ["run"] + ["recover", "resume"] * config.RUN_ERROR_RETRIES)
+
+    def test_too_many_errors_end_the_run(self):
+        import main
+        robot = make_robot(Body(wall_cm=None))
+        explorer = self.Explorer(fails=10)
+        with self.assertLogs("robot", "ERROR"):
+            main.competition(robot, explorer, lambda: "stop")
+        self.assertTrue(explorer.mode.startswith("Fehler"))
+        self.assertEqual(explorer.calls.count("resume"), config.RUN_ERROR_RETRIES)
+
+    def test_recover_keeps_gyro_heading_but_drops_old_values(self):
+        robot = make_robot(Body(wall_cm=None))
+        robot._wall_values, robot._front_fresh, robot.heading_ref = {"front": 5.0}, 5.0, 12.0
+        robot._powered = True
+        robot.recover()
+        self.assertEqual((robot._wall_values, robot._front_fresh, robot._powered), (None, None, False))
+        self.assertEqual(robot.heading_ref, 12.0)
+
+    def test_real_explorer_recover_resenses_tile(self):
+        from navigation.explorer import Explorer
+        explorer = Explorer(make_robot(Body(wall_cm=None)))
+        explorer.planned = [(0, 1)]
+        explorer.recover()
+        self.assertEqual(explorer.planned, [])
+        self.assertIn(explorer.pos, explorer.resense)
 
 
 class ArrivalFixTest(unittest.TestCase):

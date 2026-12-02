@@ -265,6 +265,71 @@ class UltrasonicCalibrationTest(unittest.TestCase):
             self.assertAlmostEqual(us.measure("front"), 9.0, places=2)
 
 
+class UltrasonicReconnectTest(unittest.TestCase):
+    """GPIO-Fehler bleiben in Ultrasonic: None wie kein Echo, Pins gedrosselt neu einrichten (seit 2026-12-02)."""
+
+    def setUp(self):
+        self.callbacks, self.broken, self.opened = {}, {"open": False, "write": False}, []
+        tick = iter(range(10 ** 9))
+        self.clock = types.SimpleNamespace(t=100.0, perf_counter=lambda: next(tick) * 1e-5)
+        self.clock.monotonic = lambda: self.clock.t
+        self.clock.sleep = lambda s: setattr(self.clock, "t", self.clock.t + s)
+
+        def gpiochip_open(n):
+            if self.broken["open"]:
+                raise OSError("kein gpiochip")
+            self.opened.append(n)
+            return len(self.opened)
+
+        def write(chip, pin, level):            # Trigger los: Echo kommt sofort, 20 cm
+            if self.broken["write"]:
+                raise RuntimeError("bad handle")
+            if level == 0:
+                for side, pins in config.US_PINS.items():
+                    if pins["trigger"] == pin:
+                        echo = pins["echo"]
+                        self.callbacks[echo](chip, echo, 1, 0)
+                        self.callbacks[echo](chip, echo, 0, round(20.0 / (config.SPEED_OF_SOUND_M_S / 2 * 100 / 1e9)))
+
+        fake = types.SimpleNamespace(
+            BOTH_EDGES=3, gpiochip_open=gpiochip_open, gpiochip_close=lambda chip: None, gpio_claim_output=lambda *a: None,
+            gpio_claim_alert=lambda *a: None, gpio_write=write,
+            callback=lambda chip, pin, edge, func: self.callbacks.__setitem__(pin, func) or types.SimpleNamespace(cancel=lambda: None))
+        for patch in (mock.patch("hardware.ultrasonic.lgpio", fake), mock.patch("hardware.ultrasonic.time", self.clock)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_gpio_error_gives_none_and_sets_up_again(self):
+        us = Ultrasonic(None)
+        self.assertAlmostEqual(us.measure("left"), 20.0, places=1)
+        self.broken["write"] = True
+        self.assertIsNone(us.measure("left"))
+        self.assertIn("GPIO-Fehler", us.fault)
+        self.broken["write"] = False
+        self.assertAlmostEqual(us.measure("left"), 20.0, places=1)     # gleich neu eingerichtet
+        self.assertEqual((us.fault, us.restarts, len(self.opened)), ("", 1, 2))
+
+    def test_absent_at_start_and_rate_limited(self):
+        self.broken["open"] = True
+        us = Ultrasonic(None)                   # kein Fehler beim Anlegen
+        self.assertTrue(us.fault)
+        start = self.clock.t
+        self.assertEqual(us.read_all(1), {"front": None, "left": None, "right": None})
+        self.assertGreater(self.clock.t - start, 2 * config.US_CYCLE_S - 1e-9)   # Takt bleibt, kein Hämmern
+        self.broken["open"] = False
+        while self.clock.t < start + config.US_RETRY_S - config.US_CYCLE_S:
+            self.assertIsNone(us.measure("front"))                       # Sperrzeit
+        self.assertEqual(self.opened, [])
+        self.clock.t = start + config.US_RETRY_S
+        self.assertAlmostEqual(us.measure("front"), 20.0, places=1)
+        self.assertEqual((us.fault, us.restarts), ("", 1))
+
+    def test_missing_library_has_clear_message(self):
+        with mock.patch("hardware.ultrasonic.lgpio", None):
+            with self.assertRaisesRegex(RuntimeError, "lgpio"):
+                Ultrasonic(None)
+
+
 class ColorCalibrationTest(unittest.TestCase):
     def test_saved_colors_only_with_same_settings(self):
         with tempfile.TemporaryDirectory() as d:
