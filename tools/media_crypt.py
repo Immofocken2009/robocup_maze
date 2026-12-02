@@ -95,9 +95,12 @@ def media_bytes() -> int:
 
 def candidates(manifest: dict, settle_s: float = 120.0) -> list[Path]:
     """Dateien in logs/, die noch nicht hochgeladen sind und seit settle_s nicht mehr beschrieben wurden (laufende Aufzeichnung)."""
+    if not LOG_DIR.is_dir():
+        return []                       # z.B. frischer Klon ohne logs/: nichts hochzuladen
+    done = {v["name"] for v in manifest.values()}
     found = []
     for path in sorted(LOG_DIR.iterdir()):
-        if path.is_file() and path.name.endswith(SUFFIXES) and path.name not in {v["name"] for v in manifest.values()}:
+        if path.is_file() and path.name.endswith(SUFFIXES) and path.name not in done:
             if time.time() - path.stat().st_mtime >= settle_s:
                 found.append(path)
     return found

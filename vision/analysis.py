@@ -54,13 +54,14 @@ def boundary_points(gy: np.ndarray, width: int) -> list[tuple[int, int]]:
     """Je Spalte (im Abstand LINE_STEP) die Zeile mit dem stärksten senkrechten Helligkeitssprung."""
     h = gy.shape[0]
     y0, y1 = int(LINE_BAND[0] * h), int(LINE_BAND[1] * h)
-    points = []
-    for x in range(LINE_STEP, width - LINE_STEP, LINE_STEP):
-        column = gy[y0:y1, max(0, x - 2):x + 3].mean(axis=1)
-        k = int(column.argmax())
-        if column[k] > config.CAM_GRAD_MIN:
-            points.append((x, y0 + k + 1))
-    return points
+    xs = np.arange(LINE_STEP, width - LINE_STEP, LINE_STEP)
+    if len(xs) == 0 or y1 <= y0:
+        return []
+    # je Spalte x das Mittel über die 5 Spalten x-2 .. x+2 (alle auf einmal; gleiche Rechnung wie Spalte für Spalte)
+    columns = np.lib.stride_tricks.sliding_window_view(gy[y0:y1], 5, axis=1)[:, xs - 2].mean(axis=-1)
+    ks = columns.argmax(axis=0)
+    best = columns[ks, np.arange(len(xs))]
+    return [(int(x), y0 + int(k) + 1) for x, k, v in zip(xs, ks, best) if v > config.CAM_GRAD_MIN]
 
 
 def fit_lines(points: list[tuple[int, int]], width: int) -> list[dict]:
@@ -71,16 +72,23 @@ def fit_lines(points: list[tuple[int, int]], width: int) -> list[dict]:
         n = len(arr)
         if n < 8:
             break
+        # alle Paare (a, b) in fester Reihenfolge auf einmal prüfen (statt Paar für Paar in einer Python-Schleife):
+        # gleiche Paare, gleiche Rechnung in float32, bei gleich vielen Treffern gewinnt wie vorher das erste Paar
+        pa = [(a, b) for a in range(n) for b in range(a + max(3, n // 8), n, max(1, n // 12))]
         best_count, best = 0, None
-        for a in range(n):
-            for b in range(a + max(3, n // 8), n, max(1, n // 12)):
-                dx = arr[b, 0] - arr[a, 0]
-                if dx < 1:
-                    continue
-                slope = (arr[b, 1] - arr[a, 1]) / dx
-                inl = np.abs(arr[:, 1] - (arr[a, 1] + slope * (arr[:, 0] - arr[a, 0]))) <= config.CAM_LINE_TOL_PX
-                if inl.sum() > best_count:
-                    best_count, best = int(inl.sum()), inl
+        if pa:
+            ia, ib = np.array(pa).T
+            dx = arr[ib, 0] - arr[ia, 0]
+            ok = dx >= 1
+            ia, ib, dx = ia[ok], ib[ok], dx[ok]
+            if len(ia):
+                slope = (arr[ib, 1] - arr[ia, 1]) / dx
+                inl = np.abs(arr[None, :, 1] - (arr[ia, 1, None] + slope[:, None] * (arr[None, :, 0] - arr[ia, 0, None]))) \
+                    <= config.CAM_LINE_TOL_PX
+                counts = inl.sum(axis=1)
+                i = int(counts.argmax())
+                if counts[i] > 0:
+                    best_count, best = int(counts[i]), inl[i]
         if best is None or best_count < 8:
             break
         xs, ys = arr[best, 0], arr[best, 1]

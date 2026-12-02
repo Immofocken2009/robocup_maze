@@ -73,11 +73,8 @@ def pick(run: Run, n: int, events: bool) -> list[tuple[dict, str]]:
             f = run.frame_near(t)
             if f is not None:
                 chosen.setdefault(run.frames.index(f), what)
-        rest = n - len(chosen)
-    else:
-        rest = n
-    if rest > 0 and not events:
-        step = max(1, len(run.frames) // rest)
+    elif n > 0:
+        step = max(1, len(run.frames) // n)
         for i in range(0, len(run.frames), step):
             chosen.setdefault(i, "")
     items = sorted(chosen.items())[:n]
@@ -101,7 +98,8 @@ def sheet(run: Run, n: int, cols: int, events: bool, out: Path) -> Path:
     from PIL import Image
     items = pick(run, n, events)
     if not items:
-        raise SystemExit("Keine Kamerabilder in dieser Aufzeichnung")
+        raise SystemExit("Keine Ereignisse mit Kamerabild in dieser Aufzeichnung (ohne --events: gleichmäßig verteilte Bilder)"
+                         if events and run.frames else "Keine Kamerabilder in dieser Aufzeichnung")
     tw = 400
     th = int(tw * 0.75)
     rows = (len(items) + cols - 1) // cols

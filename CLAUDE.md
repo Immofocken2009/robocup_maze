@@ -40,7 +40,7 @@
      Python-Modul in `web/`; Tests je Modul eine Datei, gemeinsame Nachbauten in `tests/fakes.py`. Wer eine Funktion in ein anderes
      Modul verschiebt, lässt den Namen am alten Ort importierbar (Re-Export mit `# noqa: F401`), damit andere Agenten nichts anpassen müssen.
    - **Jeder Agent prüft selbst:** `python3 -m pyflakes <seine Dateien>` und die Tests seines Moduls (`python3 -m unittest tests.test_xyz`);
-     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m unittest discover -s tests`, 348 Tests, ca. 105 s nacheinander) und bei
+     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m unittest discover -s tests`, 348 Tests, ca. 100 s nacheinander, davon 30 s echtes Warten in `test_robot`) und bei
      Änderungen an `web/` den Browser-Test (siehe Befehle). Die Tests laufen auch ohne Pi: `brickpi3`, `lgpio`, `smbus2` werden
      optional importiert (fehlen sie, schlägt erst das Anlegen der Hardware-Objekte fehl, auf dem Pi ändert sich nichts).
    - **Nachrechnen bleibt 1:1:** Reihenfolge und Inhalt der Hardware-Aufrufe (`clock`, `motors`, `us`, `color`) und der `trace`-Aufrufe
@@ -860,7 +860,9 @@ Simulationslauf über den WebSocket. Außerdem: `main.py` beendet sich nicht meh
 
 ### Durchsicht 2026-12-02 (Fehler, doppelter Code, Vereinfachungen; Branch `claude/funny-brown-kabn1j`, Grundlage `c60dda2`)
 
-Vom Projektinhaber beauftragt („Fehler suchen, doppelten Code und Vereinfachungen, beheben“). Behoben (348 Tests grün, pyflakes nur die gewollten Re-Exporte):
+Vom Projektinhaber beauftragt („Fehler suchen, doppelten Code und Vereinfachungen, beheben“; danach „den gesamten Code, dazu Effizienz und ob eine andere Sprache
+lohnt, alles in CLAUDE.md festhalten“). Zwei Durchgänge: zuerst Fahrcode, Navigation, Simulation, Python-Teil der Webseite, `main.py`, `call.py`, `config.py`, Aufzeichnung und
+Nachrechnen; im zweiten Durchgang auch alle JavaScript-Dateien, `vision/` und alle Werkzeuge in `tools/`. Behoben (348 Tests grün, pyflakes nur die gewollten Re-Exporte):
 - **Gyro-Sollrichtung bei 90°-Drehung ohne Gyro-Wert** (`RealRobot._rotate`): lieferte das Gyro gerade `None` (eine Lesung ohne Antwort), drehte die Drehung nach
   Encoder, `heading_ref` blieb aber stehen. Sobald das Gyro wieder Werte lieferte, lag die Sollrichtung 90° daneben, und die Lenkung nach Gyro sowie das Geradedrehen am Kachelende
   zogen bis zu `GYRO_FIX_MAX_DEG` je Kachel in die alte Richtung. Jetzt dreht `heading_ref` bei `snap` auch ohne Gyro-Wert mit (nur wenn sie schon gesetzt ist).
@@ -879,7 +881,53 @@ Vom Projektinhaber beauftragt („Fehler suchen, doppelten Code und Vereinfachun
   bleibt 1:1). `ColorSensor.read_floor` ist ebenfalls unbenutzt (der Fahrcode misst über `RealRobot._measure_floor`), **bleibt aber auf Wunsch des Projektinhabers**
   (kurz entfernt, am 2026-12-02 wiederhergestellt, samt `FakeColor.read_floor`).
 
+- **Zweiter Durchgang, behoben:** Webseite `framePose` (`web/common.js`) rechnete die Bewegung während einer Fahrt mit fest 30 cm je Kachel, jetzt mit dem gemessenen
+  Kachelraster aus dem Zustand (`sensors.tile_cm`, ältere Aufzeichnungen ohne den Wert: 30; nur Anzeige). `web/app.js` prüft die gespeicherte Ansicht mit `Object.hasOwn`
+  (ein manipulierter Wert wie „toString“ brach den Start der Seite ab). `tools/cam_review.py sheet --events` ohne Ereignisse meldete fälschlich „Keine Kamerabilder“, die
+  unbenutzte Variable `rest` ist weg. `tools/media_crypt.py upload` brach ohne `logs/` (frischer Klon) mit Traceback ab. `tools/test_ultrasonic.py` nutzt `NAMES` aus
+  `hardware/ultrasonic.py` statt einer Kopie. Browser-Test (alle fünf Reiter, Simulation gestartet): keine JS-Fehler, nur die üblichen 503 von `/api/network` ohne nmcli.
+
 Gefunden, **nicht behoben** (Entscheidung Projektinhaber, Regel 4), siehe „Offene Fragen“: „Fehlerfunde aus der Durchsicht am 2026-12-02“.
+
+### Effizienz und Programmiersprache (Messung 2026-12-02, Vorgabe Projektinhaber: „wo gibt es Gewinne, lohnt eine effizientere Sprache?“)
+
+Gemessen im Cloud-Container (x86, 4 Kerne, Xeon 2,1 GHz); der Pi 5 ist grob 2–3-mal langsamer (Schätzung, nicht auf dem Pi gemessen).
+- **Wofür der Roboter im Lauf Rechenzeit braucht** (je Sekunde Lauf, Fahrphysik-Simulation mit dem echten Fahrcode, cProfile): Fahrcode + Planung ca. 2–3 ms (unter
+  0,3 % eines Kerns), Aufzeichnung ca. 6 ms (vorher 8), Kamera-Auswertung 15 Bilder/s × 1,45 ms = ca. 22 ms (vorher 4,5 ms je Bild = 67 ms, der größte Posten). Alles
+  zusammen auf dem Pi geschätzt unter 10 % eines Kerns.
+- **Die Laufzeit bestimmt nicht die Rechenleistung**, sondern Mechanik und Sensoren: Fahrt je Kachel ca. 3,0–3,5 s, Drehung 2,15 s, Ultraschall ca. 70 ms je Messung
+  (Schallweg und Sensorzyklus), Stand je Kachel ca. 0,33 s. Schneller wird ein Lauf nur über Tempo und weniger Anhalten (Vorschläge (a)/(b) beim Gyro, „Durchfahren
+  mehrerer bekannter Kacheln“), nicht über schnelleren Code. Der Ultraschall ist schon gut gebaut (Kernel-Zeitstempel über lgpio, Warten ohne Rechenlast).
+- **Andere Sprache (C++, Rust, Go): lohnt sich nicht.** (1) Es gibt keinen Rechenengpass (siehe oben), der Roboter wartet fast nur auf Sensoren und Motoren.
+  (2) Die Grundfunktion hängt an Python: dieselbe Fahrlogik läuft auf dem Roboter, in der Fahrphysik-Simulation, in den Tests und beim 1:1-Nachrechnen der Aufzeichnungen;
+  die Bibliotheken für BrickPi3, lgpio und picamera2 sind für Python gemacht. Ein Wechsel hieße alles doppelt pflegen oder neu bauen. (3) Regelwerk 2027 §1.4.6: der
+  Projektinhaber muss jede Funktion erklären können, ein zweiter Sprachstapel erschwert das. Falls je nötig, dann nur einzelne Rechenkerne über fertige Bibliotheken (z.B.
+  Bildverarbeitung mit OpenCV, C++ unter der Haube), nicht das Programm. Freier-Thread-Python (3.13t/3.14t ohne GIL) würde Kamera und Fahrschleife echt parallel laufen
+  lassen, ist aber experimentell (numpy/picamera2 auf dem Pi ungeprüft).
+- **Umgesetzt (Ergebnis jeweils bitgleich, alt gegen neu geprüft):**
+  - `vision/analysis.py`: `fit_lines` prüft alle Punktpaare des RANSAC auf einmal mit numpy (gleiche Paare, gleiche float32-Rechnung, bei Gleichstand gewinnt wie vorher das
+    erste Paar), `boundary_points` alle Spalten auf einmal: 4,5 → 1,45 ms je Bild (−68 %), 3.504 Vergleiche (Szenen, Rauschen, dunkel, 6 Bildgrößen, zufällige
+    Punktmengen) exakt gleich. Die Kamera läuft als Thread im selben Prozess wie die Fahrschleife, hält das GIL jetzt also viel kürzer.
+  - `hardware/run_log.py`: `jsonable` mit schnellem Weg für einfache Werte (genau `float`/`int`/`str`/`bool`/`None`, keine Unterklassen wie IntEnum oder numpy-Zahlen), ein
+    einmal angelegter `json.JSONEncoder` (`_ENCODER`) statt `json.dumps` je Zeile (das legte bei eigenen Einstellungen jedes Mal einen neuen Encoder an): Aufschlag der
+    Aufzeichnung −24 % (2,08 → 1,59 s Rechenzeit je aufgezeichneter Fahrt „sonderboeden“), 712.587 Umwandlungen und 153.164 Zeilen einer ganzen Fahrt alt/neu identisch.
+    Aufzeichnungen und Nachrechnen unverändert.
+  - `simulation/sim_hardware.py`: `_dist` rechnet `_closest` eingesetzt (gleiche Reihenfolge der Rechnung), `_collides` überspringt Wände, deren Abstand zur Robotermitte
+    größer ist als halbe Roboterdiagonale + `WALL_HALF` + 1 cm (`_REACH`: können keinen Umrisspunkt und mit keinem Wandende den Roboter treffen): 8 Fahrphysik-Läufe
+    (4 Labyrinthe × 2 Seeds, Rauschen und Schlupf) 7,2 → 4,1 s, Endposition, Richtung, Encoder und Sim-Zeit bitgleich. Die Simulation läuft jetzt ca. 90-mal schneller als Echtzeit.
+  - Testsuite seriell ca. 71 → 55 s Rechenzeit (Nachrechnen-Tests 55 → 42 s, Fahrphysik-Tests 3,7 → 2,1 s).
+- **Vorschläge (nicht umgesetzt, Entscheidung Projektinhaber, Regel 4):**
+  - Kamera nur auswerten, wenn das Ergebnis gebraucht wird (Zuschauer auf der Webseite oder Bild für die Aufzeichnung): heute 15 Auswertungen je Sekunde, ohne Zuschauer
+    genutzt 1 (Debug) bzw. 5 (normal), `CameraFeed.detections` liest niemand. Spart auf dem Pi ca. 2 % eines Kerns. Ändert den Bewegungswert (Vergleich mit dem vorigen
+    ausgewerteten statt dem vorigen Bild). Hinfällig, sobald die Kamera mitfährt (Stufe 1–4).
+  - Kamera als eigener Prozess statt Thread (multiprocessing), sobald die Auswertung schwerer wird oder fahren soll: dann kann sie die Fahrschleife über das GIL gar nicht
+    mehr verzögern. Für aufwendigere Bildverarbeitung OpenCV (`python3-opencv`) statt eigener numpy-Schleifen.
+  - Tests mit simulierter Uhr in `tests/fakes.py`: `test_robot` wartet 29,7 von 31,5 s in echtem `time.sleep` (die nachgebauten Motoren laufen mit der echten Uhr × 4).
+    Mit einer Sim-Uhr wie in der Fahrphysik ca. 2 s. Ändert aber, was die Tests prüfen (Rechenzeit zählt nicht mehr als Fahrzeit; Tests, die einen Taster aus einem
+    zweiten Thread drücken, müssten umgebaut werden).
+  - Simulationsmatrizen: schon heute auf die 4 Kerne verteilbar; PyPy könnte die reine Python-Simulation weiter beschleunigen (nicht geprüft).
+  - Gemessen und **nicht lohnend:** gzip-Stufe der Aufzeichnung 6 → 1 spart ca. 0,13 s Rechenzeit je Lauf bei 22 % größeren Dateien; `orjson` statt `json` wäre eine
+    neue Bibliothek für ca. 1–2 % eines Kerns; `tools/replay_run._same` per `==` zu beschleunigen würde den Vergleich lockerer machen (`1 == 1.0 == True`).
 
 ### Gestaltung der Webseite
 
@@ -1055,6 +1103,8 @@ Farbsensor weiterhin nicht kalibriert (alle Böden „normal“).
 - **Kachelgröße aus dem oberen Median** (`RealRobot._tile_sample` bei gerader Anzahl): bei 2 Werten zählt der größere. Wirkung klein.
 - **Simulation: `robot_size` der Webseite** rechnet mit dem globalen `config.TILE_SIZE_CM`, das der Sim-Roboter mit der Kachelmessung verstellt. Die Anzeige der
   Robotergröße ist dann auf Feldern ≠ 30 cm leicht falsch.
+- `tools/calibrate_ultrasonic.py`: misst ein Sensor an allen vier Abständen denselben Wert (defekt), bricht `fit_line` mit Division durch 0 ab (wie reagieren:
+  wiederholen oder abbrechen?).
 - **Webseite:** der Sende-Task je Browser (`web/server.py`) endet bei einem Sendefehler still, die Warteschlange des Browsers wächst danach ohne Grenze (nur
   `send_cam` begrenzt). `ColorSensor` prüft nicht wie `Gyro`, ob `smbus2` fehlt (Fehlermeldung unklarer). `Recordings.list` kann bei einer gerade
   gelöschten Datei an `stat()` scheitern. `web/settings.py` hat uneinheitliche Leerzeilen (PEP 8).

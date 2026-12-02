@@ -73,8 +73,11 @@ def _closest(px: float, py: float, seg: Segment) -> tuple[float, float]:
 
 
 def _dist(px: float, py: float, seg: Segment) -> float:
-    qx, qy = _closest(px, py, seg)
-    return math.hypot(px - qx, py - qy)
+    # wie math.hypot(px - qx, py - qy) mit (qx, qy) = _closest(px, py, seg), eingesetzt (wird sehr oft aufgerufen; gleiche Rechnung, gleiches Ergebnis)
+    ax, ay, bx, by = seg
+    vx, vy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)))
+    return math.hypot(px - (ax + t * vx), py - (ay + t * vy))
 
 
 def _wall_segments(world: SimWorld) -> list[Segment]:
@@ -115,6 +118,9 @@ def _near(world: SimWorld, segments: list[Segment]) -> dict[Pos, list[Segment]]:
 _OUTLINE = [(qx * WIDTH / 2, qy * LENGTH / 2)
             for qx, qy in ((-1, 1), (0, 1), (1, 1), (1, .5), (1, 0), (1, -.5), (1, -1), (0, -1),
                            (-1, -1), (-1, -.5), (-1, 0), (-1, .5))]
+# Kein Punkt des Roboters liegt weiter als die halbe Diagonale von der Mitte weg. Eine Wand, deren Abstand zur Mitte größer ist als das
+# plus WALL_HALF plus Reserve, kann keinen Umrisspunkt und mit keinem Wandende den Roboter treffen: _collides überspringt sie (gleiches Ergebnis, schneller).
+_REACH = math.hypot(WIDTH / 2, LENGTH / 2) + WALL_HALF + 1.0
 
 
 # --- Roboter im Labyrinth --------------------------------------------------------------
@@ -245,7 +251,10 @@ class SimBody:
         """soft: so tief darf eine Ecke in die Wand drücken (Wand gibt nach), ohne dass es als Kollision zählt."""
         fx, fy, rx, ry = self._axes(heading)
         points = [(x + a * rx + b * fx, y + a * ry + b * fy) for a, b in _OUTLINE]
+        reach = _REACH + max(0.0, -soft)
         for seg in self._segments_near(x, y):
+            if _dist(x, y, seg) > reach:
+                continue                    # zu weit weg (siehe _REACH)
             if any(_dist(px, py, seg) < WALL_HALF - soft for px, py in points):
                 return seg
             for ex, ey in ((seg[0], seg[1]), (seg[2], seg[3])):     # Wandende (Kappe, Radius WALL_HALF) im Roboter

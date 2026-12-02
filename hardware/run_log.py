@@ -36,8 +36,16 @@ SUFFIX = ".jsonl.gz"
 FLUSH_S = 1.0       # so oft wird auf die Karte geschrieben (Strom weg: bis dahin lesbar)
 
 
+_PLAIN = (float, int, str, bool, type(None))     # genau diese Typen bleiben wie sie sind (nicht Unterklassen wie IntEnum oder numpy-Zahlen)
+
+# Ein Encoder für alle Zeilen: json.dumps mit eigenen Einstellungen baut sonst bei jedem Aufruf einen neuen (gleiche Ausgabe)
+_ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), default=str)
+
+
 def jsonable(value):
     """In reine JSON-Werte umwandeln (Tupel -> Liste, Enum -> Wert, Schlüssel -> Text)."""
+    if type(value) in _PLAIN:           # häufigster Fall zuerst (Zahlen der Hardware-Aufrufe): spart die isinstance-Kette
+        return value
     if isinstance(value, Enum):
         return value.value
     if isinstance(value, dict):
@@ -66,7 +74,7 @@ class RunLog:
 
     def write(self, record: dict):
         if not self._closed:
-            self._queue.put(json.dumps(record, ensure_ascii=False, separators=(",", ":"), default=str))
+            self._queue.put(_ENCODER.encode(record))
 
     def _write_loop(self):
         synced = time.monotonic()

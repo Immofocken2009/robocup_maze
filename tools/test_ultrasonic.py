@@ -9,9 +9,7 @@ Echo-Flanken mit Kernel-Zeitstempel, ein fehlender Sensor meldet "kein Echo").
 import time
 
 import config
-from hardware.ultrasonic import SIDES, Ultrasonic
-
-NAMES = {"front": "vorne", "left": "links", "right": "rechts"}
+from hardware.ultrasonic import NAMES, SIDES, Ultrasonic
 
 
 def main(duration_s: float | None = None):
