@@ -363,6 +363,8 @@ CAM_REC_QUALITY = 80        # JPEG-Qualität im Modus "normal"
 CAM_REC_CHECK_EVERY = 50    # so oft (in Bildern) den freien Platz prüfen
 CAM_REC_QUEUE_MAX = 3       # mehr wartende Bilder beim Schreiben: weitere werden verworfen (gezählt), die Fahrt hat Vorrang
 CAM_RETRY_S = 2.0           # Kamera fehlt oder fiel aus: so oft neu versuchen
+CAM_HANG_S = 10.0           # Kamera-Prozess meldet sich so lange nicht (hängt): beenden und neu starten
+CAM_START_S = 20.0          # so lange darf der Kamera-Prozess zum Starten brauchen (Interpreter, numpy, picamera2 laden)
 CAM_REC_MIN_FREE_MB = 2000  # weniger freier Platz auf der Karte: nicht (mehr) aufzeichnen, Warnung
 CAM_MOTION_MIN = 1.5        # mittlere Bildänderung (0-255) ab der „bewegt sich“ gilt
 
