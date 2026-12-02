@@ -6,7 +6,7 @@ from unittest import mock
 
 import config
 import hardware.gyro as gyro_mod
-from hardware.gyro import Gyro, GyroIntegrator
+from hardware.gyro import GAP, Gyro, GyroIntegrator
 from hardware.robot import RealRobot, Steering
 from tests.fakes import Body, FakeColor, FakeGyro, FakeMotors, FakeUltrasonic, C
 
@@ -82,6 +82,7 @@ class FakeSMBus:
         self.regs = {0x75: who}
         self.fifo = bytearray()
         self.fail = 0               # so viele Lesezugriffe schlagen mit OSError fehl
+        self.fail_writes = 0        # so viele Schreibzugriffe schlagen mit OSError fehl
         self.writes = []
 
     def push_dps(self, values):
@@ -109,6 +110,9 @@ class FakeSMBus:
         return list(data)
 
     def write_byte_data(self, addr, reg, value):
+        if self.fail_writes:
+            self.fail_writes -= 1
+            raise OSError("kein ACK")
         self.writes.append((reg, value))
         if reg == 0x6A and value & 0x04:
             self.fifo.clear()
@@ -117,10 +121,30 @@ class FakeSMBus:
         pass
 
 
+class FakeTime:
+    """Uhr für das Gyro: steht, bis der Test sie mit `advance` weiterstellt; sleep zählt nur."""
+
+    def __init__(self):
+        self.t = 100.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+    def advance(self, s):
+        self.t += s
+
+
 class GyroDeviceTest(unittest.TestCase):
     def make(self, who=0x68):
         self.bus = FakeSMBus(who)
-        with mock.patch.object(gyro_mod, "SMBus", lambda n: self.bus), mock.patch.object(gyro_mod, "time"):
+        self.clock = FakeTime()
+        patch = mock.patch.object(gyro_mod, "time", self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+        with mock.patch.object(gyro_mod, "SMBus", lambda n: self.bus):
             return Gyro()
 
     def settled(self) -> Gyro:
@@ -148,19 +172,60 @@ class GyroDeviceTest(unittest.TestCase):
         self.assertIsNone(g.poll(False))
         self.assertIn("Nullpunkt", g.status()["text"])
 
-    def test_fifo_overflow(self):
+    def test_fifo_overflow_restarts_by_itself(self):
+        """Durchsicht 2026-12-02: nach einem Überlauf blieb das Gyro bis zum nächsten Lauf aus. Jetzt: einmal GAP, FIFO gleich neu,
+        danach wieder Winkel (stetig weiter vom alten Winkel)."""
+        g = self.settled()
+        self.bus.push_dps([50.0] * HZ)
+        before = g.poll(True)
+        self.bus.fifo = bytearray(1020)
+        self.assertEqual(g.poll(True), GAP)
+        self.assertTrue(g.fault.startswith("FIFO"))
+        self.assertEqual((g.overflows, g.restarts), (1, 1))
+        self.assertEqual(len(self.bus.fifo), 0)          # gleich neu gestartet
+        self.bus.push_dps([10.0] * 20)
+        self.assertAlmostEqual(g.poll(True), before + config.GYRO_SIGN * config.GYRO_SCALE * 10.0 * 20 / HZ, places=2)
+        self.assertEqual(g.fault, "")
+
+    def test_failed_restart_is_retried_on_every_poll(self):
         g = self.settled()
         self.bus.fifo = bytearray(1020)
-        self.assertIsNone(g.poll(True))
-        self.assertTrue(g.fault.startswith("FIFO"))
-        self.assertEqual(g.overflows, 1)
-        self.bus.push_dps([10.0] * 10)
-        self.assertIsNone(g.poll(True))                 # bleibt None bis restart()
-        self.assertTrue(g.fault.startswith("FIFO"))
-        g.restart()
-        self.assertEqual(g.fault, "")
+        self.bus.fail_writes = 2                        # der Neustart in dieser und der nächsten Abfrage scheitert (am ersten Schreibzugriff)
+        self.assertEqual(g.poll(True), GAP)
+        self.assertIsNone(g.poll(True))                 # zweiter Versuch scheitert
+        self.assertEqual(self.bus.fail_writes, 0)
+        self.assertIsNone(g.poll(True))                 # dritter Versuch klappt: FIFO neu, noch keine Messungen
         self.bus.push_dps([10.0] * 20)
         self.assertIsNotNone(g.poll(True))
+        self.assertEqual(g.restarts, 1)                 # GAP nur einmal
+
+    def test_sensor_without_data_is_set_up_again(self):
+        """Liefert der Sensor keine Messungen mehr (z.B. nach einem Spannungseinbruch zurückgesetzt), richtet poll ihn neu ein,
+        wartet GYRO_WAKE_S (ohne zu blockieren) und startet dann den FIFO."""
+        g = self.settled()
+        self.clock.advance(config.GYRO_STALL_S / 2)
+        self.assertIsNotNone(g.poll(False))             # kurz ohne neue Messung: kein Fehler
+        self.clock.advance(config.GYRO_STALL_S)
+        self.bus.writes.clear()
+        self.assertEqual(g.poll(False), GAP)
+        self.assertIn((0x6B, 0x01), self.bus.writes)    # aufgeweckt und eingerichtet
+        self.assertNotIn((0x6A, 0x04), self.bus.writes) # FIFO noch nicht (Sensor wacht auf)
+        self.assertIsNone(g.poll(False))
+        self.clock.advance(config.GYRO_WAKE_S)
+        self.bus.push_dps([0.0] * 5)                    # Anlauf-Messungen: werden mit dem Neustart verworfen
+        self.assertIsNone(g.poll(False))
+        self.assertIn((0x6A, 0x04), self.bus.writes)
+        self.bus.push_dps([0.0] * 5)
+        self.assertIsNotNone(g.poll(False))
+
+    def test_restart_without_answer_is_retried(self):
+        g = self.settled()
+        self.bus.fail_writes = 1
+        g.restart()
+        self.assertTrue(g.fault.startswith("keine Antwort"))
+        self.assertIsNone(g.poll(False))                # nächste Abfrage startet neu
+        self.bus.push_dps([0.0] * 5)
+        self.assertIsNotNone(g.poll(False))
 
     def test_oserror_then_recovers(self):
         g = self.settled()
@@ -236,6 +301,45 @@ class RobotGyroTest(unittest.TestCase):
         gyro.fail_at = None                             # Gyro wieder da: Sollrichtung passt zur wirklichen Richtung
         robot._gyro_tick()
         self.assertLessEqual(abs(robot._heading_err()), 5.0)
+
+    def test_gap_while_standing_keeps_heading_ref(self):
+        """Messungen verloren, aber die Motoren waren die ganze Lücke über aus: er hat sich nicht gedreht, die Sollrichtung gilt weiter."""
+        robot, gyro = make_robot(start_angle=3.0)
+        robot._rotate(90, snap=True)
+        robot._gyro_tick()                              # Winkel nach dem Ausrollen (Motoren aus)
+        robot.heading_trim, robot._trim_set = 1.5, True
+        gyro.gap = True
+        robot._gyro_tick()
+        self.assertIsNone(robot.yaw)
+        self.assertEqual((robot.heading_ref, robot.heading_trim, robot._trim_set), (93.0, 1.5, True))
+        robot._gyro_tick()
+        self.assertIsNotNone(robot.yaw)                 # gleich wieder da
+
+    def test_gap_while_driving_sets_new_heading_ref(self):
+        """Messungen verloren, während die Motoren liefen: der Winkel ist um eine unbekannte Drehung verschoben, die Sollrichtung
+        wird neu festgelegt (wie nach Lack of Progress), die nächste Wandschätzung setzt den Trimm ganz."""
+        robot, gyro = make_robot()
+        robot._ref()
+        robot.heading_trim, robot._trim_set = 1.5, True
+        robot._dps(100, 100)
+        gyro.set(37.0)                                  # in der Lücke gedreht
+        gyro.gap = True
+        robot._gyro_tick()
+        robot._float()
+        self.assertEqual((robot.heading_ref, robot.heading_trim, robot._trim_set), (None, 0.0, False))
+        robot._gyro_tick()
+        self.assertEqual(robot._ref(), 37.0)            # die jetzige Richtung gilt als ausgerichtet
+        self.assertEqual(robot._heading_err(), 0.0)
+
+    def test_gap_after_motors_ran_since_last_value(self):
+        """Motoren zwischen zwei Abfragen an und wieder aus (nur in der Lücke): zählt auch als bewegt."""
+        robot, gyro = make_robot()
+        robot._ref()
+        robot._dps(100, -100)
+        robot._float()
+        gyro.gap = True
+        robot._gyro_tick()
+        self.assertIsNone(robot.heading_ref)
 
     def test_no_gyro_value_at_start_uses_encoder(self):
         body = Body(wall_cm=None)

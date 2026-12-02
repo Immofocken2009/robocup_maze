@@ -1,4 +1,5 @@
 """Kachelgröße am Start ausmessen (Regelwerk 2027 Final 4.1.2: Gang 26-32 cm, Raster 28-34 cm): Messung aus links + rechts, Median, Festlegen, Rückstellung je Lauf."""
+import statistics
 import unittest
 
 import config
@@ -66,12 +67,21 @@ class TileSizeTest(unittest.TestCase):
         self.assertEqual(config.TILE_SIZE_CM, 30.0)
         self.assertFalse([w for w, _ in self.seen if w == "kachel"])
 
-    def test_median_of_three_then_frozen(self):
-        for tile in (28.0, 28.4, 27.8):
+    def test_median_of_samples_then_frozen(self):
+        tiles = [28.0, 28.4, 27.8, 28.2, 31.5, 28.1, 27.9, 28.3, 28.0, 33.0][:config.TILE_SAMPLES]   # zwei Ausreißer zählen nicht
+        for tile in tiles:
             self.measure(*sides_for(tile))
-        self.assertAlmostEqual(config.TILE_SIZE_CM, 28.0, places=1)
-        self.measure(*sides_for(33.0))                       # nach drei Proben bleibt das Maß fest
-        self.assertAlmostEqual(config.TILE_SIZE_CM, 28.0, places=1)
+        self.assertAlmostEqual(self.seen[-1][1]["schätzung"], statistics.median(tiles), places=1)
+        self.assertAlmostEqual(config.TILE_SIZE_CM, statistics.median(tiles), delta=config.TILE_APPLY_MIN_DELTA_CM)
+        self.assertEqual(len([w for w, _ in self.seen if w == "kachel"]), config.TILE_SAMPLES)
+        self.measure(*sides_for(33.0))                       # danach bleibt das Maß fest
+        self.assertEqual(len([w for w, _ in self.seen if w == "kachel"]), config.TILE_SAMPLES)
+
+    def test_even_count_takes_the_mean_of_the_middle_two(self):
+        """Durchsicht 2026-12-02: bei 2 Messungen zählte die größere statt des Mittels."""
+        self.measure(*sides_for(28.0))
+        self.measure(*sides_for(29.0))
+        self.assertAlmostEqual(self.seen[-1][1]["schätzung"], 28.5, places=1)
 
     def test_noise_below_threshold_not_applied(self):
         self.measure(*sides_for(30.2))

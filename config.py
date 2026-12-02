@@ -191,7 +191,7 @@ TILE_AUTO = True                # Kachelgröße am Start messen; False = fest TI
 DEFAULT_TILE_SIZE_CM = 30.0     # Startwert je Lauf (Regelwerke 2016-2026)
 TILE_RANGE_CM = (28.0, 34.0)    # zulässiges Raster = Gang 26-32 cm + Wanddicke (Komitee im Forum, Wiktor_L: "The tile is defined as the navigable area for the robot so the wall structures should not be considered for the width"): das Messergebnis wird darauf begrenzt
 TILE_MEASURE_MARGIN_CM = 1.0    # eine einzelne Messung darf um so viel außerhalb liegen (Rauschen), weiter außerhalb ist es kein Gang (offener Raum, Ecke) und zählt nicht
-TILE_SAMPLES = 3                # so viele Messungen zwischen zwei Wänden (Median), danach bleibt das Maß für den Lauf fest
+TILE_SAMPLES = 10               # so viele Messungen zwischen zwei Wänden (je Kachel eine, Median), danach bleibt das Maß für den Lauf fest (vorher 3, Vorgabe Projektinhaber 2026-12-02: ca. 10)
 TILE_APPLY_MIN_DELTA_CM = 0.4   # kleinere Abweichung vom jetzigen Maß wird nicht übernommen (Messrauschen)
 TILE_AUTO_APPLIED = False       # (intern) das Maß wurde vom Roboter gemessen und gesetzt: der nächste Roboter beginnt wieder mit DEFAULT_TILE_SIZE_CM
 
@@ -239,6 +239,8 @@ GYRO_STILL_BAND_DPS = 2.0       # im Stand liegen die Messungen des Fensters hö
 GYRO_BIAS_MAX_DPS = 25.0        # ein Nullpunkt darüber (Datenblatt bis ±20 °/s) gilt als Fehler
 GYRO_BIAS_ALPHA = 0.3           # Nullpunkt wird mit diesem Anteil zum neuen Fenster-Mittel nachgeführt
 GYRO_SETTLE_SAMPLES = 20        # nach dem Abschalten der Motoren so viele Messungen (0,2 s) abwarten, bevor der Stand gilt
+GYRO_STALL_S = 0.1              # so lange keine Messung im FIFO (sonst 200 je Sekunde) = Sensor neu einrichten (z.B. nach Spannungseinbruch zurückgesetzt)
+GYRO_WAKE_S = 0.05              # nach dem Neueinrichten so lange warten, bevor der FIFO startet (Datenblatt: Gyro braucht ca. 30 ms zum Anlaufen)
 GYRO_TURN_LEAD_DEG = 1.0        # Drehen: so früh vor dem Ziel stromlos schalten (Ausrollen), wird aus den letzten Drehungen gelernt
 GYRO_TURN_LEAD_MAX_DEG = 4.0
 GYRO_TURN_TOL_DEG = 1.0         # Drehung endet höchstens so weit neben dem Ziel, sonst eine Nachkorrektur

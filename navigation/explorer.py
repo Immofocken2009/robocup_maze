@@ -192,6 +192,7 @@ class Explorer:
                 if known_open:
                     self._log(f"Wand gemessen bei {self.pos} nach {way.name}, Karte sagte offen")
                 if self._check_tile():
+                    self._arrived()             # korrigierte Kachel kann blau oder Checkpoint sein
                     return False
             # Bekannt offene Kante, Zielkachel besucht (er ist dort schon durchgefahren): erst beim zweiten Mal Wand,
             # sonst könnte ein einmaliges Verkeilen den einzigen Heimweg abschneiden.
@@ -225,15 +226,21 @@ class Explorer:
                 self._log(f"Checkpoint bei {target}")
         elif self._check_tile():
             self._measured("B" if backward else "F", t0)
+            self._arrived()                     # auf der korrigierten Kachel (kann blau oder Checkpoint sein)
             return False                        # Position über das Wandmuster korrigiert: neu planen
         self._measured("B" if backward else "F", t0)    # ohne das Blau-Warten (estimate_time rechnet es getrennt)
-        if self.maze.kind(target) is TileType.SILVER:
-            self.last_checkpoint = target
-            self.checkpoint_heading = self.heading
-        if self.maze.kind(target) is TileType.BLUE:
-            self._log(f"Blaue Kachel bei {target}, warte {config.BLUE_WAIT_S:g} s")
-            self.robot.wait(config.BLUE_WAIT_S)
+        self._arrived()
         return not is_new
+
+    def _arrived(self):
+        """Angekommen auf self.pos (auch nach einer Positionskorrektur): Checkpoint merken, auf Blau warten."""
+        kind = self.maze.kind(self.pos)
+        if kind is TileType.SILVER:
+            self.last_checkpoint = self.pos
+            self.checkpoint_heading = self.heading
+        elif kind is TileType.BLUE:
+            self._log(f"Blaue Kachel bei {self.pos}, warte {config.BLUE_WAIT_S:g} s")
+            self.robot.wait(config.BLUE_WAIT_S)
 
     # --- Hilfsfunktionen ------------------------------------------------------
 

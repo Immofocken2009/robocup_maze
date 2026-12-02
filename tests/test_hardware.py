@@ -91,6 +91,30 @@ class UltrasonicCalibrationTest(unittest.TestCase):
     def test_without_file_no_warning(self):
         self.assertEqual(load_calibration(None), (None, None))
 
+    def test_calibrated_value_never_negative(self):
+        """Durchsicht 2026-12-02: Faktor · gemessen + Versatz wurde bei negativem Versatz und sehr kleinem Rohwert negativ."""
+        data = {side: {"factor": 1.0, "offset": -1.0} for side in ("front", "left", "right")}
+        self.path.write_text(json.dumps(data))
+        callbacks = {}
+
+        def write(chip, pin, level):            # Trigger los: Echo kommt sofort, Pulsbreite width_ns
+            if level == 0:
+                echo = config.US_PINS["front"]["echo"]
+                callbacks[echo](chip, echo, 1, 0)
+                callbacks[echo](chip, echo, 0, fake.width_ns)
+
+        fake = types.SimpleNamespace(
+            BOTH_EDGES=3, width_ns=0, gpiochip_open=lambda n: 0, gpio_claim_output=lambda *a: None,
+            gpio_claim_alert=lambda *a: None, gpio_write=write,
+            callback=lambda chip, pin, edge, func: callbacks.__setitem__(pin, func) or types.SimpleNamespace(cancel=lambda: None))
+        with mock.patch("hardware.ultrasonic.lgpio", fake):
+            us = Ultrasonic(self.path)
+            cm_per_ns = config.SPEED_OF_SOUND_M_S / 2 * 100 / 1e9
+            fake.width_ns = round(0.5 / cm_per_ns)          # roh 0,5 cm, Versatz -1 cm
+            self.assertEqual(us.measure("front"), 0.0)
+            fake.width_ns = round(10.0 / cm_per_ns)
+            self.assertAlmostEqual(us.measure("front"), 9.0, places=2)
+
 
 class ColorCalibrationTest(unittest.TestCase):
     def test_saved_colors_only_with_same_settings(self):

@@ -321,6 +321,38 @@ class PositionCheckTest(unittest.TestCase):
         self.assertFalse(corrected)
         self.assertEqual(self.explorer.pos, (-2, 1))
 
+    def corrected_onto(self, floor: TileType, blocked: bool = False):
+        """Fahrt nach (-2,1) (bekannt), das Wandmuster passt aber zu (-2,2), deren Boden `floor` ist."""
+        self.build_run_situation()
+        self.explorer.maze.mark_visited((-2, 2), floor)
+        waits = []
+        self.robot.wait = waits.append
+        self.robot.read_walls = lambda: {"front": True, "left": True, "right": False}
+        if blocked:
+            self.robot.forward = lambda avoid: MoveResult(MoveStatus.BLOCKED, measured=True)
+            self.explorer.pos = (-2, 1)
+        else:
+            self.robot.forward = lambda avoid: MoveResult(MoveStatus.OK)
+            self.explorer.pos = (-2, 0)
+        self.explorer.heading = Dir.N
+        self.assertFalse(self.explorer._forward())
+        self.assertEqual(self.explorer.pos, (-2, 2))
+        return waits
+
+    def test_corrected_onto_blue_waits(self):
+        """Durchsicht 2026-12-02: nach der Korrektur fehlte auf einer blauen Kachel das Warten (Lack of Progress)."""
+        self.assertEqual(self.corrected_onto(TileType.BLUE), [config.BLUE_WAIT_S])
+        self.assertEqual(self.corrected_onto(TileType.BLUE, blocked=True), [config.BLUE_WAIT_S])
+
+    def test_corrected_onto_checkpoint_saves_it(self):
+        self.assertEqual(self.corrected_onto(TileType.SILVER), [])
+        self.assertEqual(self.explorer.last_checkpoint, (-2, 2))
+        self.assertEqual(self.explorer.checkpoint_heading, Dir.N)
+
+    def test_corrected_onto_normal_does_nothing_more(self):
+        self.assertEqual(self.corrected_onto(TileType.NORMAL), [])
+        self.assertIsNone(self.explorer.last_checkpoint)
+
     def test_measured_block_counts_once_and_sets_wall(self):
         """Wand vorne vor der Fahrt gemessen (keine Fahrt): kein Zähler „Blockiert 1/2“, die frische Messung gilt."""
         class Measured(SimRobot):

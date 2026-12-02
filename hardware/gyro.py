@@ -3,7 +3,10 @@
 Der Sensor misst selbst im festen Takt (GYRO_RATE_HZ) die Drehrate EINER Achse (der Hochachse) und legt jede Messung im FIFO
 ab (2 Byte, 1024 Byte = ca. 2,5 s). `Gyro.poll()` holt alle neuen Messungen ab und summiert sie mit dem bekannten Zeitabstand
 zum Winkel (`GyroIntegrator`, ohne Hardware, daher in Tests und Simulation benutzbar). Es muss mindestens alle ca. 2 s
-aufgerufen werden (auch im Stand), sonst läuft der FIFO über: dann ist der Winkel unsicher (`fault`, poll gibt None).
+aufgerufen werden (auch im Stand), sonst läuft der FIFO über. Dann fehlen Messungen: poll startet den FIFO selbst neu, meldet
+einmal `GAP` (der Fahrcode entscheidet, ob er die Sollrichtung neu festlegt) und liefert danach wieder Winkel. Ebenso, wenn
+der Sensor keine Messungen mehr liefert (z.B. nach einem Spannungseinbruch neu eingeschaltet): dann richtet poll ihn neu ein.
+Jeder Neustart ist ein kurzer Registerzugriff ohne Warten; klappt er nicht, versucht es die nächste Abfrage wieder.
 
 Winkel in Grad, positiv = Drehung nach rechts (GYRO_SIGN stellt das passend zur Einbaulage ein), nach dem Einschalten 0.
 Der Nullpunkt (Drehrate im Stand) wird laufend nachgeführt: sobald die Motoren aus sind und die Messungen ein Fenster
@@ -28,6 +31,8 @@ _FIFO_BITS = {"x": 0x40, "y": 0x20, "z": 0x10}
 _FIFO_SIZE = 1024
 _RANGES = {250: 0, 500: 1, 1000: 2, 2000: 3}
 _CHUNK = 32             # smbus2: höchstens 32 Byte je Lesen
+
+GAP = "lücke"           # Ergebnis von poll: Messungen fehlen (FIFO übergelaufen oder Sensor neu eingerichtet), der Winkel kann gesprungen sein
 
 
 class GyroIntegrator:
@@ -63,6 +68,11 @@ class GyroIntegrator:
             self._window.append(raw)
             if len(self._window) >= config.GYRO_STILL_SAMPLES:
                 self._still_window()
+
+    def gap(self):
+        """Messungen fehlen (FIFO neu gestartet): das Stillstandsfenster beginnt neu (es würde sonst über die Lücke reichen)."""
+        self._since_power = 0
+        self._window.clear()
 
     def _still_window(self):
         window, self._window = self._window, []
@@ -103,18 +113,18 @@ class Gyro:
         self.lsb = 32768.0 / config.GYRO_RANGE_DPS
         self._write(_PWR_MGMT_1, 0x80)              # Reset
         time.sleep(0.1)
-        self._write(_PWR_MGMT_1, 0x01)              # Takt: PLL mit X-Gyro (genauer als der interne Oszillator)
-        self._write(_PWR_MGMT_2, 0x00)
+        self._configure()
         time.sleep(0.05)
-        self._write(_CONFIG, config.GYRO_DLPF)
-        self._write(_SMPLRT_DIV, max(0, min(255, round(1000 / config.GYRO_RATE_HZ) - 1)))   # Basis 1 kHz mit Tiefpass
-        self._write(_GYRO_CONFIG, _RANGES[config.GYRO_RANGE_DPS] << 3)
         self._fifo_bit = _FIFO_BITS[axis]
         self.integrator = GyroIntegrator()
         self.fault = ""                              # Text solange das Gyro nicht brauchbar ist
         self.overflows = 0
         self.errors = 0
+        self.restarts = 0                            # selbst neu gestartet (FIFO übergelaufen, Sensor neu eingerichtet)
         self.samples = 0
+        self._restart_due = False                    # FIFO-Neustart steht aus (ab _restart_at), wird bei jeder Abfrage versucht
+        self._restart_at = 0.0
+        self._last_data = time.monotonic()           # Zeit der letzten Messung aus dem FIFO (Sensor steht still?)
         self.restart()
 
     # --- Registerzugriff ------------------------------------------------------------
@@ -125,33 +135,74 @@ class Gyro:
     def _write(self, reg: int, value: int):
         self.bus.write_byte_data(self.addr, reg, value)
 
+    def _configure(self):
+        """Takt, Tiefpass, Abtastrate, Messbereich setzen (beim Start und wenn der Sensor neu eingerichtet werden muss)."""
+        self._write(_PWR_MGMT_1, 0x01)              # aufwecken, Takt: PLL mit X-Gyro (genauer als der interne Oszillator)
+        self._write(_PWR_MGMT_2, 0x00)
+        self._write(_CONFIG, config.GYRO_DLPF)
+        self._write(_SMPLRT_DIV, max(0, min(255, round(1000 / config.GYRO_RATE_HZ) - 1)))   # Basis 1 kHz mit Tiefpass
+        self._write(_GYRO_CONFIG, _RANGES[config.GYRO_RANGE_DPS] << 3)
+
+    def _restart_fifo(self):
+        """FIFO leeren und wieder einschalten (vier kurze Schreibzugriffe, kein Warten). OSError, wenn der Sensor nicht antwortet."""
+        self._write(_FIFO_EN, 0x00)
+        self._write(_USER_CTRL, 0x04)               # FIFO zurücksetzen
+        self._write(_USER_CTRL, 0x40)               # FIFO an
+        self._write(_FIFO_EN, self._fifo_bit)
+        self._restart_due = False
+        self._last_data = time.monotonic()
+
+    def _lost(self, fault: str, delay: float = 0.0) -> str:
+        """Messungen verloren: FIFO neu starten (gleich, oder nach `delay` s, wenn der Sensor erst aufwachen muss; klappt es nicht,
+        bei jeder weiteren Abfrage wieder) und einmal GAP melden."""
+        self.restarts += 1
+        self.fault = fault
+        self.integrator.gap()
+        self._restart_due, self._restart_at = True, time.monotonic() + delay
+        if delay <= 0:
+            try:
+                self._restart_fifo()                # gleich neu starten
+            except OSError:
+                self.errors += 1                    # die nächste Abfrage versucht es wieder
+        return GAP
+
     # --- Schnittstelle --------------------------------------------------------------
 
     def restart(self):
-        """FIFO leeren und neu starten, Fehler zurücknehmen (Nullpunkt und Winkel bleiben)."""
+        """FIFO leeren und neu starten, Fehler zurücknehmen (Nullpunkt und Winkel bleiben). Antwortet der Sensor nicht,
+        versucht es die nächste Abfrage wieder."""
+        self.integrator.gap()
         try:
-            self._write(_FIFO_EN, 0x00)
-            self._write(_USER_CTRL, 0x04)           # FIFO zurücksetzen
-            self._write(_USER_CTRL, 0x40)           # FIFO an
-            self._write(_FIFO_EN, self._fifo_bit)
+            self._restart_fifo()
             self.fault = ""
         except OSError as e:
+            self.errors += 1
             self.fault = f"keine Antwort ({e})"
+            self._restart_due, self._restart_at = True, 0.0
 
-    def poll(self, powered: bool) -> float | None:
-        """Alle neuen Messungen abholen und aufsummieren. Ergebnis: Winkel in Grad (positiv = rechts) oder None, wenn das Gyro
-        nicht brauchbar ist (keine Antwort, FIFO übergelaufen, Nullpunkt noch nicht gemessen oder unplausibel).
+    def poll(self, powered: bool) -> float | str | None:
+        """Alle neuen Messungen abholen und aufsummieren. Ergebnis: Winkel in Grad (positiv = rechts); None, wenn gerade kein
+        Winkel da ist (keine Antwort, Neustart läuft, Nullpunkt noch nicht gemessen oder unplausibel; der Winkel bleibt stetig);
+        GAP (einmal), wenn Messungen verloren sind (FIFO übergelaufen, Sensor lieferte nichts mehr): der Winkel kann gesprungen sein.
         powered: die Motoren sind an (dann zählt die Zeit nicht als Stand für den Nullpunkt)."""
-        if self.fault.startswith("FIFO"):
-            return None                              # bleibt bis restart()
+        now = time.monotonic()
         try:
+            if self._restart_due:
+                if now < self._restart_at:
+                    return None                      # Sensor wacht noch auf
+                self._restart_fifo()
+                return None                          # FIFO gerade neu: noch keine Messungen
             count = (self._read(_FIFO_COUNT_H) << 8) | self._read(_FIFO_COUNT_H + 1)
             if count >= _FIFO_SIZE - 8:
                 self.overflows += 1
-                self.fault = "FIFO übergelaufen: zu selten abgefragt, Winkel unsicher"
-                self._write(_USER_CTRL, 0x44)
-                self._write(_USER_CTRL, 0x40)
-                return None
+                return self._lost("FIFO übergelaufen (zu selten abgefragt), neu gestartet")
+            if count < 2 and now - self._last_data > config.GYRO_STALL_S:
+                # keine Messungen mehr (der Sensor wurde z.B. durch einen Spannungseinbruch zurückgesetzt und schläft): neu einrichten,
+                # der FIFO startet erst, wenn er wach ist (die ersten Messungen danach sind unbrauchbar); antwortet er nicht, frühestens
+                # nach GYRO_STALL_S wieder versuchen (jede Abfrage kostet sonst fünf Schreibzugriffe)
+                self._last_data = now
+                self._configure()
+                return self._lost("keine Messungen mehr, Sensor neu eingerichtet", config.GYRO_WAKE_S)
             samples = []
             left = count // 2 * 2
             while left > 0:
@@ -163,6 +214,8 @@ class Gyro:
             self.errors += 1
             self.fault = f"keine Antwort ({e})"
             return None
+        if samples:
+            self._last_data = now
         self.fault = ""
         self.samples += len(samples)
         self.integrator.feed(samples, powered)

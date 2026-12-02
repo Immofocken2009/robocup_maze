@@ -3,6 +3,7 @@ kleine gemeinsame Hilfen. Kein Testmodul; die Tests importieren von hier (`from 
 import time
 
 import config
+from hardware.gyro import GAP
 from hardware.robot import RealRobot, Steering
 from navigation.maze_map import TileType
 
@@ -163,7 +164,8 @@ class FakeGyro:
     """Gyro ohne Hardware für RealRobot. Der Winkel (Grad, positiv = rechts) kommt aus den Encodern der FakeMotors
     (Drehung = (links - rechts) / 2 Encodergrad, MOTOR_DEG_PER_90 je 90°) mal `gain`; beim Abschalten der Motoren rollt er
     `coast_deg` weiter (Überschwingen). Oder der Test setzt den Winkel mit `set(angle)` (dann ohne Motoren).
-    `fail_at`: ab dieser Abweichung vom Start (Grad, Betrag) liefert poll None (Ausfall mitten in der Drehung)."""
+    `fail_at`: ab dieser Abweichung vom Start (Grad, Betrag) liefert poll None (Ausfall mitten in der Drehung).
+    `gap = True`: die nächste Abfrage meldet GAP (Messungen verloren, FIFO neu gestartet), danach wieder Winkel."""
 
     def __init__(self, motors: FakeMotors | None = None, gain: float = 1.0, coast_deg: float = 0.0, fail_at: float | None = None):
         self.motors = motors
@@ -174,6 +176,7 @@ class FakeGyro:
         self.polls: list[bool] = []
         self.restarts = 0
         self.fault = ""
+        self.gap = False
         self._moving = 0            # Richtung der letzten Motorbewegung (+1/-1), 0 = steht
         self._enc0 = 0.0
         self._manual = motors is None
@@ -194,6 +197,9 @@ class FakeGyro:
             if self._moving and not direction:      # Motoren gerade abgeschaltet: ausrollen
                 self.angle += self._moving * self.coast_deg
             self._moving = direction
+        if self.gap:
+            self.gap = False
+            return GAP
         if self.fail_at is not None and abs(self.angle) >= self.fail_at:
             return None
         return self.angle

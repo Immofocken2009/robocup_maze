@@ -225,18 +225,20 @@ def skala(mpu: RawMpu, axis: str | None = None) -> float | None:
 
 def live():
     """Live-Anzeige über die echte Klasse hardware.gyro.Gyro (benutzt GYRO_AXIS/SIGN/SCALE aus config.py)."""
-    from hardware.gyro import Gyro
+    from hardware.gyro import GAP, Gyro
     print("\n=== Live (hardware.gyro.Gyro) ===")
     print("Roboter ruhig halten, bis der Nullpunkt gemessen ist. Beenden mit Strg+C.\n")
     gyro = Gyro()
     try:
         while True:
             angle = gyro.poll(False)
+            if angle == GAP:                # Messungen verloren, das Gyro hat sich neu gestartet
+                angle = None
             st = gyro.status()
             text = f"  [{st['text']}]" if st["text"] else ""
             ang = f"{angle:8.2f}°" if angle is not None else "       –"
             print(f"\rWinkel {ang}  Rate {st['rate']:8.2f} °/s  Nullpunkt {st['bias']:7.3f}°/s  "
-                  f"Überläufe {st['overflows']}  Fehler {st['errors']}{text}      ", end="", flush=True)
+                  f"Überläufe {st['overflows']}  Neustarts {gyro.restarts}  Fehler {st['errors']}{text}      ", end="", flush=True)
             time.sleep(0.05)
     except KeyboardInterrupt:
         print()

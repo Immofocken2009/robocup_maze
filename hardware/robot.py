@@ -12,6 +12,7 @@ Rechenhilfen: Lenkung/Schrägstand in hardware/steering.py, Haltepunkt/Stillstan
 Taster (main.py) unterbrechen jede Aktion über interrupt(): K2 -> RunStopped, K3 -> LackOfProgress.
 """
 import math
+import statistics
 import time
 from collections import Counter, deque
 from collections.abc import Callable
@@ -22,6 +23,7 @@ import config
 from hardware.color_sensor import COLOR_TO_TILE, ColorSensor
 from hardware.drive_math import (StallWatch, arrival_fix, arrival_target, centering_plan, stop_distance,  # noqa: F401
                                  stop_distance_back, stop_median)
+from hardware.gyro import GAP
 from hardware.motors import Motors
 from hardware.steering import STEER_TEXT, HeadingEstimate, Steering, _clamp, fit_slope  # noqa: F401
 from hardware.ultrasonic import Ultrasonic
@@ -107,6 +109,7 @@ class RealRobot(RobotInterface):
         self._powered = False       # die Motoren sind befohlen (für den Nullpunkt des Gyros: nur im Stand nachführen)
         self._yaw_seen: float | None = None     # letzter brauchbarer Winkel (wenn das Gyro mitten in einer Drehung ausfällt)
         self._yaw_lost = False
+        self._moved_since_yaw = False   # Motoren seit dem letzten Gyro-Winkel an gewesen (fehlen Messungen, kann er sich gedreht haben)
         self.light = 0              # Helligkeit der Identification Light in % (nur Anzeige)
         self.speed_factor = 1.0     # Fahrtempo vorwärts (Explorer setzt es > 1 auf bekannten Strecken)
 
@@ -170,7 +173,8 @@ class RealRobot(RobotInterface):
         self.encoders = self.motors.positions()
         if self.gyro is not None:
             self._powered = False
-            self.yaw = self.gyro.poll(False)        # im Stand: Nullpunkt nachführen, FIFO leeren
+            value = self.gyro.poll(False)           # im Stand: Nullpunkt nachführen, FIFO leeren
+            self.yaw = None if value == GAP else value
 
     def sensors(self) -> dict:
         color = self.color.last_color
@@ -229,7 +233,8 @@ class RealRobot(RobotInterface):
 
     def _tile_sample(self, values: dict):
         """Kachelraster aus einer Wandmessung zwischen zwei Wänden: Gang = links + rechts + Abstand der Seitensensoren, Raster = Gang + Wanddicke (unabhängig davon, ob er
-        mittig steht und von einer leichten Schräglage nur ein wenig). Erst `TILE_SAMPLES` Messungen (Median) legen das Maß für den Lauf fest, vorher gilt der Median bisheriger Messungen,
+        mittig steht und von einer leichten Schräglage nur ein wenig). Erst `TILE_SAMPLES` Messungen (Median; bei gerader Anzahl das Mittel der beiden mittleren) legen das Maß für den Lauf
+        fest, vorher gilt der Median bisheriger Messungen,
         sobald er mehr als `TILE_APPLY_MIN_DELTA_CM` vom jetzigen Maß abweicht. Ohne zwei gegenüberliegende Wände (offener Raum, Ecke) bleibt das Maß wie es ist."""
         if not config.TILE_AUTO or len(self._tile_samples) >= config.TILE_SAMPLES:
             return
@@ -242,7 +247,7 @@ class RealRobot(RobotInterface):
         if not config.TILE_RANGE_CM[0] - margin <= tile <= config.TILE_RANGE_CM[1] + margin:
             return
         self._tile_samples.append(tile)
-        median = sorted(self._tile_samples)[len(self._tile_samples) // 2]
+        median = statistics.median(self._tile_samples)
         estimate = round(max(config.TILE_RANGE_CM[0], min(config.TILE_RANGE_CM[1], median)), 1)
         applied = abs(estimate - config.TILE_SIZE_CM) >= config.TILE_APPLY_MIN_DELTA_CM
         self.trace("kachel", gang=gap, kachel=tile, proben=len(self._tile_samples), schätzung=estimate, angewendet=applied)
@@ -852,6 +857,7 @@ class RealRobot(RobotInterface):
 
     def _dps(self, left: float, right: float):
         self._powered = True
+        self._moved_since_yaw = True
         self.motors.set_dps(left, right)
 
     def _float(self):
@@ -862,16 +868,31 @@ class RealRobot(RobotInterface):
         """Gyro abfragen (bei jedem Schleifendurchlauf, FIFO höchstens ca. 2 s alt). Fällt es aus, fährt er wie ohne Gyro weiter."""
         if self.gyro is None:
             return
-        self.yaw = self.gyro.poll(self._powered)
+        value = self.gyro.poll(self._powered)
+        if value == GAP:
+            self._gyro_gap()
+            value = None
+        self.yaw = value
         if self.yaw is None:
             if not self._yaw_lost:
                 self._yaw_lost = True
                 self.trace("gyro_ausfall")
         else:
             self._yaw_seen = self.yaw
+            self._moved_since_yaw = self._powered
             if self._yaw_lost:
                 self._yaw_lost = False
                 self.trace("gyro_zurück")
+
+    def _gyro_gap(self):
+        """Das Gyro hat Messungen verloren und sich selbst neu gestartet (FIFO übergelaufen, Sensor neu eingerichtet). Stand der
+        Roboter die ganze Lücke über, hat er sich nicht gedreht: die Sollrichtung gilt weiter. Liefen die Motoren, ist der Winkel
+        um eine unbekannte Drehung verschoben: Sollrichtung neu festlegen wie nach Lack of Progress (die jetzige Richtung gilt
+        als ausgerichtet, die nächste Schätzung aus den Seitenwänden setzt den Trimm ganz)."""
+        moved = self._moved_since_yaw or self._powered
+        self.trace("gyro_neustart", bewegt=moved, sollrichtung_neu=moved and self.heading_ref is not None)
+        if moved:
+            self.heading_ref, self.heading_trim, self._trim_set = None, 0.0, False
 
     def _ref(self) -> float | None:
         """Sollrichtung in Gyro-Grad (Richtung beim Start + Vielfache von 90 + Trimm aus den Seitenwänden); None ohne Gyro."""

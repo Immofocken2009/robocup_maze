@@ -90,7 +90,7 @@ class Ultrasonic:
             cm = echo.width_ns / 1e9 * config.SPEED_OF_SOUND_M_S / 2 * 100
             if self.calibration and side in self.calibration:
                 factor, offset = self.calibration[side]
-                cm = factor * cm + offset
+                cm = max(0.0, factor * cm + offset)  # negativer Versatz bei sehr kleinem Rohwert: nie unter 0
             if cm > config.US_MAX_DISTANCE_CM:
                 cm = None
         self.last[side] = cm
