@@ -73,9 +73,7 @@ Geradeausfahren, Haltepunkt, Drehen, Zentrieren, Rückwärtsfahren, Rückzug, En
   (`dead_end`, kostete ca. 2 s je Sackgasse) diente nur dem Wenden und ist entfernt (`centering_plan` und `_center_before_turn` ohne
   `dead_end`, Trace `sackgasse` und Aktion „setzt in der Sackgasse zurück“ gibt es nicht mehr). `read_walls` misst nur noch. Sicherheitsnetz:
   wendet er trotzdem in einer Sackgasse (z.B. „B“ wegen Blau/Zeit teurer), greift das normale Zentrieren vor der Drehung mit dem Rückraum.
-  Frühere Lösung (2026-11-10): beim Wenden stießen die hinteren Ecken an (Drehkreis 12,8 cm, Wände 14 cm von der Mitte, nur 1,2 cm Luft; er
-  stand mit ca. 4 cm statt 5,75 cm vorne und bis 2,7 cm außermittig), darum setzte er vorher auf Kachelmitte zurück (schräg um
-  `DEAD_END_ANGLE_DEG` = 8°, höchstens `DEAD_END_MAX_BACK_CM`, ab `DEAD_END_SIDE_MIN_CM`; größerer Winkel stößt vorne an). Tests
+  Grund (frühere Lösung 2026-11-10 verworfen): beim Wenden stießen die hinteren Ecken an (Drehkreis 12,8 cm, Wände 14 cm von der Mitte, nur 1,2 cm Luft). Tests
   `DeadEndTest`: kein Zentrieren beim Ankommen, rückwärts heraus (steht auf der Kachel davor ±3 cm, Richtung ±4°), Wenden mit dem normalen
   Zentrieren. Simulation (12 Seeds, 4 Labyrinthe, mit B): Läufe komplett einfach 12, sonderboeden 12, gross 9 (vorher 8), offener_raum 12;
   Sim-Zeit unverändert (die Simulation zentrierte in Sackgassen kaum, der Gewinn von ca. 2 s je Sackgasse zeigt sich nur am echten

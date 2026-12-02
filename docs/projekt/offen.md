@@ -4,18 +4,9 @@ Befunde und Fragen an den Projektinhaber, noch umzusetzen, bekannte Stolperstein
 
 ## Offene Fragen an den Projektinhaber
 
-**Befund Debug-Lauf 2026-11-18 15:13 (Kamera, 106,7 s, 16 Kacheln)**, ausgewertet mit 5 Haiku-Agenten (Entscheidung über die Behebung beim Projektinhaber): Er blieb nicht hängen, der Explorer
-brach selbst ab („Start nicht erreicht (keine Grenzkachel erreichbar)“, 374 s Restzeit ungenutzt). Ablauf: Rückkehr nach Norden in der linken Spalte, beim Ankommen auf „(-2,1)“ zeigten die Sensoren
-Wand vorne 4,6 cm, links 8 cm, rechts 33 cm, die Karte kannte diese Kachel aber vom ersten Besuch (t=44, Blick Süden) mit Wand rechts/Osten, offen links/Westen und Norden offen: **spiegelbildliche Muster**,
-also stimmen Position oder Karte nicht (passt zu Kachel (-2,2): Nordwand, Westwand, Osten offen). Wiederbesuche messen die Wände nicht (nur `explorer.resense`), er merkte es nicht, drehte nach Westen (BLOCKED, sofort Wand), zurück nach Norden:
-`forward()` meldet bei Wand unter `WALL_THRESHOLD_CM` vorne **ohne Fahrt** BLOCKED; zwei solche BLOCKED im Abstand von 0,24 s (gleiche Messung, keine neue Information) setzten die bekannt offene Kante (-2,1)-(-2,2) hart auf Wand und
-schnitten damit den einzigen Heimweg ab. Dazu: der Haltepunkt fällt auf 22 cm, sobald vorne plötzlich 71-78 cm gemessen werden (Wand weit weg durch eine Lücke): Fahrten endeten um 11 cm zu kurz und um 7,6 cm zu weit (t=42-50),
-Positionsfehler summieren sich. Kamera: 103 Bilder, 44 MB, nichts verworfen; Einzeichnung stimmt am Wandfuß/Profil, Fehlalarme an Aufklebern, Spiegelungen, dunklen Flecken; in 4,5 cm Höhe sieht sie fast nur Wandflächen.
-Farbsensor weiterhin nicht kalibriert (alle Böden „normal“).
-
-**Fehlerfunde aus der Durchsicht am 2026-11-16**, noch offen (Behebung ändert Verhalten; Entscheidung Projektinhaber):
-- ~~`RealRobot.drive_cm`: Vorzeichen von `front_free_cm`~~: **erledigt** seit 2026-11-17 (`- cm`, Test `FrontFreeTest`).
-- ~~`tools/test_motors.py drehen` zentriert vor der Drehung~~: **erledigt** 2026-12-02 (dreht mit `_rotate_encoder(90)`, Test `MotorToolTest`).
+**Befund Debug-Lauf 2026-11-18 15:13: behoben** (Position verrutscht um eine Kachel, Wiederbesuche maßen die Wände nicht, zwei BLOCKED ohne Fahrt sperrten den einzigen Heimweg, Haltepunkt fiel bei fernem
+Echo auf 22 cm): Wandmuster-Abgleich, BLOCKED ohne Fahrt, Freigabe, Haltepunkt-Sprung, siehe „Wandmuster-Abgleich, BLOCKED ohne Fahrt, Freigabe, Haltepunkt-Sprung“ (fahrcode.md). Kamera in diesem Lauf: 103 Bilder,
+44 MB, nichts verworfen; Fehlalarme an Aufklebern, Spiegelungen, dunklen Flecken; in 4,5 cm Höhe sieht sie fast nur Wandflächen. Farbsensor weiterhin nicht kalibriert (alle Böden „normal“).
 
 **Fehlerfunde aus der Durchsicht am 2026-12-02**, noch offen (Behebung ändert Verhalten oder ist Geschmackssache; Entscheidung Projektinhaber):
 - **BLOCKED vor der Fahrt setzt die Wand hart** (`block_walls`, ±3 Stimmen): eine einzige frische Messung unter `WALL_THRESHOLD_CM` (z.B. Störimpuls 2,6–8 cm) braucht drei
@@ -27,9 +18,6 @@ Farbsensor weiterhin nicht kalibriert (alle Böden „normal“).
 - `tools/calibrate_ultrasonic.py`: misst ein Sensor an allen vier Abständen denselben Wert (defekt), bricht `fit_line` mit Division durch 0 ab (wie reagieren:
   wiederholen oder abbrechen?).
 - `Recordings.list` kann bei einer gerade gelöschten Datei an `stat()` scheitern. `web/settings.py` hat uneinheitliche Leerzeilen (PEP 8).
-- Erledigt am 2026-12-02 (siehe „Funde behoben, Ausfallsicherheit“ (qualitaet.md)): Blau/Checkpoint nach Positionskorrektur, Gyro nach FIFO-Überlauf, Ultraschall negativ,
-  Kachelmedian, Warteschlange der Webseite, Meldung ohne smbus2.
-
 - **Erkundung bricht mit der echten Drift/Schlupf in der Simulation teils ein** (2026-11-10): ohne Ausgleich nur 3 von 6 bzw. 1 von 6
   Läufen komplett; mit Kettenfaktor besser (siehe „Drift-Ausgleich Kettenfaktor“ (fahrcode.md)), aber noch nicht immer. Weiter: Orientierung nach
   Fehlfahrten wiederfinden, Strecke neu einmessen (`MOTOR_DEG_PER_CM` bei normalem Tempo ca. 20,8?). Das Gyro würde die Drift auffangen.
@@ -49,12 +37,6 @@ Farbsensor weiterhin nicht kalibriert (alle Böden „normal“).
   (1° befohlen → ca. 3°). Am echten Roboter gemessen (2026-11-04): nur 2 Encodergrad (ca. 0,5°), die Simulation
   übertreibt also. Simulation anpassen? Ausgleich (Vorhalt) nötig?
 
-Zum Gyro (vor dem Umsetzen klären):
-- Simulation: Gyro in `simulation/sim_hardware.py` nachbilden (Rauschen, Nullpunktdrift, Skalierungsfehler)?
-- Anzeige auf der Webseite (Richtung, Drehrate, Nullpunkt; Roboter-Ansicht und Aufzeichnung)?
-- Woran gilt das Gyro als ausgefallen (keine Antwort, Pufferüberlauf, passt nicht zu den Encodern)?
-- Regelwerte für Drehen und Richtung halten (Abbremsen vor dem Ziel, Toleranz, Verstärkung) in der Fahrphysik einstellen?
-
 ## Noch umzusetzen
 
 - [ ] **Schlupf lernen (Punkt 6) und Seiten öfter messen (Punkt 8)**, vom Projektinhaber am 2026-11-11 beschlossen, **unfertig**: der Agent brach
@@ -63,10 +45,7 @@ Zum Gyro (vor dem Umsetzen klären):
   Schalter `US_SIDES_TOGETHER` (Standard aus, Übersprechen noch ungeprüft) (die Korrektur des Vorzeichens von
   `front_free_cm` in `drive_cm` ist seit 2026-11-17 im Hauptstand, Test `FrontFreeTest`). Beim Übernehmen
   ist `hardware/robot.py` inzwischen aufgeteilt (siehe „Aufteilung in kleinere Module“ (qualitaet.md)), die Änderungen müssen von Hand dorthin übertragen werden.
-- [ ] **Gyro MPU-6050: Code ist fertig (2026-12-01), es fehlt das Einmessen und die Prüfung am echten Roboter** (`python3 call.py --gyro`: Achse, Vorzeichen, Skalierung in `config.py` eintragen, Roboterdienst neu starten, Drehungen und Geradeausfahrt prüfen). Ursprüngliche Aufgabe: anschließen und umsetzen wie unter „Gyro MPU-6050 – NOCH UMZUSETZEN“ beschrieben:
-  `hardware/gyro.py`, `tools/test_gyro.py` (Achse, Vorzeichen, Skalierung einmessen; auch über `call.py`), Nutzung im Fahrcode
-  (Drehen, Blickrichtung, geradeaus ohne Wände), Nullpunkt nachführen, Rückfall ohne Gyro, Aufzeichnung/Nachrechnen,
-  Tests. Vorher die offenen Fragen oben klären.
+- [ ] **Gyro MPU-6050: Prüfung im Lauf am echten Roboter** (Code fertig und eingemessen 2026-12-01, Einzelheiten in [gyro.md](gyro.md)): Drehungen, Geradeausfahrt, Neustart nach Ausfall prüfen.
 
 
 ## Bekannte Stolpersteine

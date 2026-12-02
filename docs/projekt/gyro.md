@@ -58,33 +58,6 @@ Einbau, Umsetzung, Messungen und Entscheidungen zum Gyro. Gehört zu [CLAUDE.md]
   - **Vorschläge, die ich nicht umgesetzt habe (Entscheidung Projektinhaber, Regel 4):** (a) Drehtempo `TURN_SPEED_DPS` 183 → ca. 250: Drehung mit Gyro und gelerntem Vorhalt wäre genau genug, spart ca. 0,5 s je Drehung (ca. 8 s je Lauf);
     (b) Fahrtempo `DRIVE_SPEED_DPS` 244 höher (Kachel 3,0 s); (c) echte Messung der Kettendrift (`MOTOR_TRIM_RIGHT` steht noch auf 1,0, die Lenkung gleicht im Mittel 0,3-0,6 cm Versatz aus).
   - Aufzeichnungen vor 2026-12-02 rechnen sich nur mit dem im Kopf genannten Git-Stand nach (Verhalten des Fahrcodes geändert).
-  - Ursprüngliche Planung (Details):
-  - **Dateien:** `hardware/gyro.py` (Treiber) und `tools/test_gyro.py` (Live-Anzeige; findet Achse und Vorzeichen,
-    wenn man den Roboter von Hand dreht; misst den Skalierungsfaktor). Ergebnisse als Werte in `config.py`
-    (Einbaulage = Achse + Vorzeichen, Skalierungsfaktor).
-    **Auch über `call.py` aufrufbar** (Vorgabe Projektinhaber 2026-11-04), wie Ultraschall und Farbsensor;
-    Name des Schalters noch festlegen (z.B. `--gyro`).
-  - **Bibliothek:** `smbus2` direkt (Register selbst lesen, wie beim Farbsensor), keine pip-Bibliothek.
-  - **Auslesen über den FIFO des Sensors:** Der MPU-6050 misst selbst im festen Takt (vorgesehen 200 Hz, nur die
-    Drehrate der Hochachse, Messbereich ±500 °/s = 65,5 pro °/s) und puffert (1024 Byte, bei 2 Byte je Messung
-    ca. 2,5 s). Der Fahrcode holt bei jeder Abfrage alle neuen Messungen ab und summiert mit exakt bekanntem
-    Zeitabstand zum Winkel. Kein eigener Thread. Muss also mindestens alle ca. 2 s abgefragt werden (auch beim
-    Warten und im Stand); Pufferüberlauf erkennen und melden.
-  - **Skalierung:** mit `tools/test_gyro.py` einmessen: Roboter von Hand genau eine volle Umdrehung drehen (z.B. an
-    einer Kante ausgerichtet), das Programm berechnet den Faktor für `config.py` (Gyros weichen bis ca. ±3 % ab).
-  - **Nullpunkt** (Drehrate im Stillstand): laufend beim Warten auf K1 messen und im Lauf bei jedem Stillstand
-    nachführen (Wände messen, blau warten, ...), wenn die Encoder stehen. Kostet keine Laufzeit, gleicht
-    Temperaturdrift aus.
-  - **Nutzung:**
-    1. **Drehungen auf 90° nach Gyro** statt nach Encoder (behebt den Kettenschlupf beim Drehen).
-    2. **Blickrichtung über den ganzen Lauf** mitführen: jede Drehung zielt auf die nächste volle 90°-Richtung,
-       Fehler summieren sich nicht. Am Kachelende auf die volle Richtung geradedrehen; **ersetzt die Schätzung
-       aus den Seitenwänden** (die bleibt nur als Rückfall ohne Gyro).
-    3. **Geradeaus ohne Seitenwände:** Richtung per Gyro halten statt beide Ketten per Encoder gleich.
-    4. **Später (Rampen):** Neigung über den Beschleunigungssensor erkennen. Nur vorgemerkt.
-  - **Ohne Gyro oder bei Ausfall:** weiterfahren wie bisher (Drehen nach Encoder, Schrägstand aus den
-    Seitenwänden, geradeaus nach Encoder) und Warnung auf der Webseite. K1 startet auch ohne Gyro.
-  - **Nach Lack of Progress:** beim zweiten K3 gilt die aktuelle Gyro-Richtung als genau ausgerichtet (der Roboter
-    wurde von Hand gerade hingestellt). Die Karte bekommt wie bisher die Richtung vom Checkpoint.
-  - **Aufzeichnung:** die FIFO-Abfragen gehören zur Hardware-Grenze; in `hardware/run_log.py` (`Recorder.attach`)
-    mitschreiben und in `tools/replay_run.py` nachbilden, damit das Nachrechnen 1:1 bleibt.
+  - **Grundlagen aus der Planung (2026-11-03):** `smbus2` direkt (Register selbst lesen, wie beim Farbsensor), kein eigener Thread; der FIFO fasst 1024 Byte (bei 2 Byte je Messung
+    ca. 2,5 s), der Fahrcode muss ihn also mindestens alle ca. 2 s abfragen (auch beim Warten und im Stand), Überlauf wird erkannt und gemeldet. Gyros weichen bis ca. ±3 % im
+    Maßstab ab, darum die Einmessung von Hand (eine volle Umdrehung). **Später (Rampen):** Neigung über den Beschleunigungssensor erkennen, nur vorgemerkt.

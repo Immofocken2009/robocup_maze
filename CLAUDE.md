@@ -82,9 +82,8 @@
     **TCS34725** bestätigt (I2C-Bus 1, Adresse 0x29, ID 0x44). Liefert Werte (Stand 2026-11-03).
     LED auf dem Board ist an.
   - **Gyro: MPU-6050** auf dem Board **DEBO SENS 3AXISH** (reichelt, 3-Achsen-Gyro + 3-Achsen-Beschleunigung),
-    **eingeplant statt des PmodGYRO** (entschieden 2026-11-03). **Noch nicht angeschlossen, Code noch nicht
-    umgesetzt** (Umsetzung und Stand: [docs/projekt/gyro.md](docs/projekt/gyro.md)).
-    Anschluss geplant an I2C-Bus 1, parallel zum Farbsensor: VCC → Pin 1 (3,3 V), GND → Pin 6 oder 9,
+    **statt des PmodGYRO** (entschieden 2026-11-03), **eingebaut und im Code umgesetzt seit 2026-12-01**
+    (Umsetzung und Stand: [docs/projekt/gyro.md](docs/projekt/gyro.md)). Anschluss an I2C-Bus 1, parallel zum Farbsensor: VCC → Pin 1 (3,3 V), GND → Pin 6 oder 9,
     SCL → Pin 5 (GPIO 3), SDA → Pin 3 (GPIO 2); AD0, XDA, XCL, INT frei lassen.
     Erwartet: Adresse **0x68**, WHO_AM_I (Register 0x75) = 0x68 (Nachbau-Chips melden evtl. anderes).
     Prüfen: `i2cdetect -y -r 1` muss 0x29 (Farbsensor) und 0x68 zeigen.
@@ -120,7 +119,7 @@ robocup/
 ├── config.py              # alle Einstellungen: Pins, Maße, Schwellwerte, Zeiten
 ├── main.py                # Roboterprogramm: wartet auf K1, fährt den Wettkampflauf
 ├── call.py                # Programme aufrufen: --ultrasonicL/R/V = Ultraschall links/rechts/vorne kalibrieren,
-│                          #   --rgb [farbe ...] = Farbsensor einmessen; später auch Gyro (GEPLANT)
+│                          #   --rgb [farbe ...] = Farbsensor einmessen, --gyro = Gyro einmessen
 ├── robocup-web.service    # systemd: Webseite beim Booten starten
 ├── robocup-robot.service  # systemd: main.py beim Booten starten
 ├── robocup-network.rules  # polkit: erlaubt dem Webserver (User immo) WLAN-Verbindungen anzulegen (einmal installieren)
@@ -184,7 +183,6 @@ robocup/
 ```
 
 Grundsatz: `navigation/` importiert nie etwas aus `hardware/`, damit die Logik im Simulator läuft.
-Kamera später in einem eigenen Ordner (z.B. `vision/`); dafür ist noch eine Vorgabe nötig.
 
 ## Aktuelle Phase
 
