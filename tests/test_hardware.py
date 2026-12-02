@@ -265,6 +265,18 @@ class UltrasonicCalibrationTest(unittest.TestCase):
             self.assertAlmostEqual(us.measure("front"), 9.0, places=2)
 
 
+class MotorToolTest(unittest.TestCase):
+    def test_turn_measurement_rotates_by_encoder_only(self):
+        """Durchsicht 2026-12-02: `drehen` zentrierte vor jeder Drehung (turn_right) und verfälschte so MOTOR_DEG_PER_90."""
+        from tools import test_motors
+        robot = mock.Mock()
+        with mock.patch("builtins.input", return_value=""), mock.patch.object(test_motors, "ask_number", return_value=360.0), \
+                mock.patch.object(test_motors.time, "sleep"), mock.patch("builtins.print"):
+            test_motors.turn(robot)
+        self.assertEqual(robot._rotate_encoder.call_args_list, [mock.call(90)] * 4)
+        robot.turn_right.assert_not_called()
+
+
 class UltrasonicReconnectTest(unittest.TestCase):
     """GPIO-Fehler bleiben in Ultrasonic: None wie kein Echo, Pins gedrosselt neu einrichten (seit 2026-12-02)."""
 
