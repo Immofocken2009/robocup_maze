@@ -274,7 +274,8 @@ class CameraFeed:
         self._rec = None                         # Lauf-Log (hardware.run_log.Recorder), solange aufgezeichnet wird
         self._rec_cmd = None                     # Befehl an den Prozess (wird nach einem Neustart wiederholt)
         self._rec_child = {"on": False, "frames": 0, "dropped": 0, "warning": None}
-        self._rec_base = [0, 0]                  # Bilder/verworfen früherer Prozesse dieses Laufs
+        self._rec_frames = 0                     # Indexzeilen dieser Aufzeichnung (= geschriebene Bilder, auch über Neustarts)
+        self._rec_dropped = 0                    # verworfene Bilder früherer Prozesse dieser Aufzeichnung
         self._rec_done = threading.Event()
         self._ready = threading.Event()
         self._stop = threading.Event()
@@ -319,7 +320,7 @@ class CameraFeed:
             return
         with self._lock:
             self._rec = rec
-            self._rec_base = [0, 0]
+            self._rec_frames = self._rec_dropped = 0
             self._rec_cmd = ("record", path, time.monotonic() - rec.now(), quality, fps)
             self._send(self._rec_cmd)
         log.info("Kamera-Aufzeichnung: %s (%dx%d, %.1f Bilder/s)", path.name, size[0], size[1], fps)
@@ -349,7 +350,7 @@ class CameraFeed:
     def recording_info(self) -> dict:
         c = self._rec_child
         return {"on": self._rec_cmd is not None and bool(c["on"]),
-                "frames": self._rec_base[0] + c["frames"], "dropped": self._rec_base[1] + c["dropped"],
+                "frames": self._rec_frames, "dropped": self._rec_dropped + c["dropped"],
                 "mode": config.CAM_RECORD_MODE}
 
     # --- Prozess --------------------------------------------------------------------
@@ -407,8 +408,7 @@ class CameraFeed:
         log.warning(self.warning)
         self._end_process(kill=True)
         with self._lock:
-            c = self._rec_child
-            self._rec_base = [self._rec_base[0] + c["frames"], self._rec_base[1] + c["dropped"]]
+            self._rec_dropped += self._rec_child["dropped"]
             self._rec_child = {"on": False, "frames": 0, "dropped": 0, "warning": None}
             if self._rec_cmd is None:
                 self._rec_done.set()             # wartet jemand auf das Ende der Aufzeichnung: es kommt nicht mehr
@@ -458,6 +458,7 @@ class CameraFeed:
         elif kind == "index":
             rec = self._rec
             if rec is not None:
+                self._rec_frames += 1
                 rec.write("cam", **data)
         elif kind == "log":
             level, name, text = data
