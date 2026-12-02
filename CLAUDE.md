@@ -875,8 +875,9 @@ Vom Projektinhaber beauftragt („Fehler suchen, doppelten Code und Vereinfachun
 - **Doppelter Code zusammengefasst** (Verhalten gleich): `maze_map.wall_follow_tiles` (Wandfolgen links/rechts für `MazeMap.linear_tiles` und `SimWorld.linear_tiles`),
   `hardware.gyro.status_of` (Statusmeldung für `Gyro` und `SimGyro`), `HeadingEstimate.degrees` nutzt `fit_slope` (bitgleich), `Explorer._execute` L/R in einem Zweig, Ende von
   `Explorer._explore` ohne doppelte Abfrage, `estimate_time` vereinfacht, `SimSession.load` rechnet die erreichbaren Kacheln nur einmal.
-- **Entfernt (unbenutzt):** `ColorSensor.read_floor` (Doppel von `RealRobot._measure_floor`, samt `FakeColor.read_floor`), `RealRobot._float_state`, vier ungenutzte
-  `l, r = self.encoders` in `forward` (reines Attribut, keine Hardware-Lesung: das Nachrechnen bleibt 1:1).
+- **Entfernt (unbenutzt):** `RealRobot._float_state`, vier ungenutzte `l, r = self.encoders` in `forward` (reines Attribut, keine Hardware-Lesung: das Nachrechnen
+  bleibt 1:1). `ColorSensor.read_floor` ist ebenfalls unbenutzt (der Fahrcode misst über `RealRobot._measure_floor`), **bleibt aber auf Wunsch des Projektinhabers**
+  (kurz entfernt, am 2026-12-02 wiederhergestellt, samt `FakeColor.read_floor`).
 
 Gefunden, **nicht behoben** (Entscheidung Projektinhaber, Regel 4), siehe „Offene Fragen“: „Fehlerfunde aus der Durchsicht am 2026-12-02“.
 

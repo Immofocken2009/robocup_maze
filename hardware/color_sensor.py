@@ -6,6 +6,7 @@ in Streuungen (Sigma) der Merkmale; ist keine Farbe nah genug, gilt der Boden al
 """
 import json
 import time
+from collections import Counter
 from pathlib import Path
 
 try:
@@ -73,6 +74,14 @@ class ColorSensor:
     def read_tile(self) -> TileType:
         """Boden als Kacheltyp. Ohne Kalibrierung immer NORMAL."""
         return COLOR_TO_TILE.get(self.read_color(), TileType.NORMAL)
+
+    def read_floor(self, n: int = 3) -> TileType:
+        """Im Stand: n frische Messungen, die häufigste Farbe gewinnt."""
+        tiles = []
+        for _ in range(n):
+            time.sleep(self.integration_s)
+            tiles.append(self.read_tile())
+        return Counter(tiles).most_common(1)[0][0]
 
     def close(self):
         try:

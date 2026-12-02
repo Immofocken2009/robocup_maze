@@ -103,6 +103,9 @@ class FakeColor:
         sensor = self.body.x + config.ROBOT_LENGTH_CM / 2 - config.COLOR_INSET_CM
         return self.body.floors[int((sensor + TILE / 2) // TILE)]
 
+    def read_floor(self):
+        return self.read_tile()
+
     def read_color(self):
         return None
 
