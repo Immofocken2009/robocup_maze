@@ -3,7 +3,7 @@
 Auftrag Projektinhaber: Den Lernalgorithmus verbessern (wie lange Kacheln brauchen), alles einrechnen, was möglich ist, damit die Rechnung „wann zurück zum Start“ so genau wie möglich ist
 und keine Zeit verschwendet wird. Konzept hier, dann Umsetzung (Ergebnisse unten).
 
-(Der frühere Plan „Ausfall eines einzelnen Ultraschallsensors“ ist erledigt und steht in `CLAUDE.md`, Abschnitt „Einzelner Ultraschallsensor ausgefallen“.)
+(Der frühere Plan „Ausfall eines einzelnen Ultraschallsensors“ ist erledigt und steht in `docs/projekt/sensoren.md`, Abschnitt „Einzelner Ultraschallsensor ausgefallen“.)
 
 ## 1. Ausgangslage (gemessen vor der Änderung)
 
@@ -81,7 +81,7 @@ Puffer = TIME_MARGIN_S (Mindestpuffer für Unvorhergesehenes) + z · σ_gesamt
 
 ## 4. Umsetzung und Ergebnis (2026-12-02)
 
-Umgesetzt wie in 2.1–2.6 (Code: `navigation/pathfinding.py` `action_kinds`, `estimate_time`, `TimeModel`; `navigation/explorer.py` `_known_fast`, `_time_check`, `_enough_time_for`, `_alternative`, Nachprüfung in `_execute`; `config.py`). Beschreibung, Werte und Messung: `CLAUDE.md`, Abschnitt „Zeitschätzung aus dem Lauf lernen, Heimweg-Rechnung“.
+Umgesetzt wie in 2.1–2.6 (Code: `navigation/pathfinding.py` `action_kinds`, `estimate_time`, `TimeModel`; `navigation/explorer.py` `_known_fast`, `_time_check`, `_enough_time_for`, `_alternative`, Nachprüfung in `_execute`; `config.py`). Beschreibung, Werte und Messung: `docs/projekt/explorer.md`, Abschnitt „Zeitschätzung aus dem Lauf lernen, Heimweg-Rechnung“.
 
 | 36 Läufe (8×7 und 9×8), Fahrphysik | vorher | nachher |
 |---|---|---|
