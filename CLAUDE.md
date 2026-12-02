@@ -36,6 +36,7 @@
      Dateilisten nicht überschneiden, und schreibt in jeden Auftrag die erlaubten Dateien hinein („touch ONLY …“). Was ein Agent
      außerhalb seiner Liste ändert, wird verworfen (`git checkout -- Datei`).
    - **Nur die Hauptsitzung** ändert `CLAUDE.md`, `config.py`, committet und pusht. Agenten committen nie.
+     (Eine eigene Sitzung mit Kamera darf für ihre Versuche `config.py` vorübergehend ändern, wenn `plaene/kamera_fahrverhalten/05_anleitung_kamerasession.md` es vorsieht; sie setzt es zurück und nennt es im Bericht.)
    - **Schnittstellen sind die Modulgrenzen** (siehe Projektstruktur): Lenkung in `hardware/steering.py`, Haltepunkt/Zentrieren in
      `hardware/drive_math.py`, `RealRobot` in `hardware/robot.py`; Webseite je Reiter eine JS-Datei und je API-Bereich ein
      Python-Modul in `web/`; Tests je Modul eine Datei, gemeinsame Nachbauten in `tests/fakes.py`. Wer eine Funktion in ein anderes
@@ -176,6 +177,7 @@ robocup/
 │                          #   Kalibrierprogramme, call.py), test_run_log.py, test_recordings.py, test_network.py,
 │                          #   test_vision.py, test_gyro.py, test_sim_hardware.py, test_explorer.py, test_pathfinding.py, test_maze_map.py, test_maze_generator.py, test_fan.py
 ├── media/                 # verschlüsselte Aufzeichnungen (tools/media_crypt.py), im öffentlichen Repo, nur mit dem lokalen Schlüssel lesbar
+├── plaene/                # Pläne und Ziele (Index plaene/README.md, Ziele plaene/ziele.md); je Vorhaben ein Ordner, z. B. kamera_fahrverhalten/ (Plan für die Session mit Kamera, prototypen/ = getesteter Code, nicht Teil von tests/, ergebnisse/ = Berichte)
 ├── docs/                  # dauerhafte Dokumentation (Regelwerk 2027, Regelprüfung der Simulation, Verbote, perfekter Lauf mit Stand, historische Labyrinthe, Recherche), Einstieg docs/README.md
 │   └── projekt/           #   Umsetzungsentscheidungen nach Bereich (Index in CLAUDE.md): explorer, simulation, fahrcode, gyro, sensoren, programm, regelwerk, qualitaet, offen
 ├── data/                  # Kalibrierwerte (colors.json, ultrasonic.json), Einstellungen der Webseite (settings.json)
@@ -206,7 +208,7 @@ Die Entscheidungen, Messungen und der Stand je Bereich stehen in eigenen Dateien
 | [qualitaet.md](docs/projekt/qualitaet.md) | Aufteilung in Module, Robustheit/Ausfallsicherheit, Durchsichten und behobene Funde, Effizienz und Sprachwahl | vor größeren Umbauten, Fehlersuche, „war das schon mal“ |
 | [offen.md](docs/projekt/offen.md) | Offene Fragen und Befunde, noch umzusetzen, bekannte Stolpersteine der Hardware | vor neuen Aufgaben, bei Hardwareproblemen |
 
-Weitere Dokumente: [docs/README.md](docs/README.md) (Regelwerk-Analyse, perfekter Lauf, Recherche), `plan.md` (Konzept der Heimweg-Rechnung).
+Weitere Dokumente: [docs/README.md](docs/README.md) (Regelwerk-Analyse, perfekter Lauf, Recherche), `plan.md` (Konzept der Heimweg-Rechnung). **Pläne und Ziele** (offene Vorhaben, Anleitungen für andere Sitzungen): [plaene/README.md](plaene/README.md), aktuell [Kamera für Fahrverhalten](plaene/kamera_fahrverhalten/README.md).
 
 ## Befehle (im Projektordner ausführen)
 

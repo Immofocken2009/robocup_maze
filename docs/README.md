@@ -19,3 +19,5 @@ Die Dokumente werden bei größeren Änderungen am Roboter oder an den Regeln na
 
 - `drehstrategien.md`: „navigable space“ (Forum), Drehkreis, Entwürfe für enge Kacheln und Kurvenfahrt
 - `floating_tiles_strategie.md`: Strategie für Floating Tiles
+
+Offene Vorhaben und Anleitungen für weitere Sitzungen (z. B. Kamera für das Fahrverhalten): [../plaene/README.md](../plaene/README.md).
