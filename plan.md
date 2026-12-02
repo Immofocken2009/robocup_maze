@@ -79,5 +79,19 @@ Puffer = TIME_MARGIN_S (Mindestpuffer für Unvorhergesehenes) + z · σ_gesamt
 - Zusätzlich ein Lauf mit unerwarteten Störungen (zufällig Verzögerungen), damit der dynamische Puffer nicht nur im Idealfall besteht.
 - Tests: Statistik, Arten in `estimate_time`, Puffer, Alternative, Nachprüfung, Heimweg unbekannt, ganze Suite.
 
-## 4. Umsetzung und Ergebnis
-(wird nach der Umsetzung ergänzt)
+## 4. Umsetzung und Ergebnis (2026-12-02)
+
+Umgesetzt wie in 2.1–2.6 (Code: `navigation/pathfinding.py` `action_kinds`, `estimate_time`, `TimeModel`; `navigation/explorer.py` `_known_fast`, `_time_check`, `_enough_time_for`, `_alternative`, Nachprüfung in `_execute`; `config.py`). Beschreibung, Werte und Messung: `CLAUDE.md`, Abschnitt „Zeitschätzung aus dem Lauf lernen, Heimweg-Rechnung“.
+
+| 36 Läufe (8×7 und 9×8), Fahrphysik | vorher | nachher |
+|---|---|---|
+| ungenutzte Zeit am Ende, Median | 42 s | 23 s |
+| ungenutzte Zeit, Mittel | 54 s | 39 s |
+| besuchte Kacheln, Mittel | 44,7 | 46,6 |
+| zu spät (Exit verpasst) | 0 | 1 (Positionsfehler-Schleife auf dem Heimweg) |
+| mit Störungen: ungenutzt Median / zu spät | 41 s / 1 | 31 s / 1 (Wand auf dem Heimweg blockiert) |
+
+Offen (eigene Entscheidung, nicht Teil der Zeitrechnung):
+- Schleife „schwarze Kachel auf besuchter, als normal geführter Kachel“: derselbe Plan wird bis zum Zeitende wiederholt. Idee: bei Wiederholung die Position über das Wandmuster prüfen (`_check_tile`) oder die Kante sperren.
+- Heimweg durch Wand-Fehlmeldung blockiert: Umweg erst nach Zeitverlust.
+- Startwerte `MOVE_TIME_S`, `TURN_TIME_S` am echten Roboter einmessen (dann stimmt auch die Schätzung der ersten Fahrten).
