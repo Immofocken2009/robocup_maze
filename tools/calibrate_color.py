@@ -27,12 +27,16 @@ ARGS = {"weiß": "white", "weiss": "white", "schwarz": "black", "blau": "blue", 
 
 
 def measure(sensor: ColorSensor) -> list[tuple[int, int, int, int]]:
-    """config.COLOR_CAL_SAMPLES Messungen im Abstand der Integrationszeit."""
+    """config.COLOR_CAL_SAMPLES Messungen im Abstand der Integrationszeit (ohne die, bei denen der Sensor nicht antwortete)."""
     readings = []
-    for _ in range(config.COLOR_CAL_SAMPLES):
+    for _ in range(config.COLOR_CAL_SAMPLES * 10):
+        if len(readings) >= config.COLOR_CAL_SAMPLES:
+            return readings
         time.sleep(sensor.integration_s)
-        readings.append(sensor.read_raw())
-    return readings
+        raw = sensor.read_raw()
+        if raw is not None:
+            readings.append(raw)
+    raise SystemExit(f"Farbsensor antwortet nicht: {sensor.fault}")
 
 
 def average(readings: list) -> tuple[int, int, int, int]:
@@ -130,6 +134,9 @@ def live(sensor: ColorSensor):
         while True:
             time.sleep(max(sensor.integration_s, 0.1))
             raw = sensor.read_raw()
+            if raw is None:
+                print(f"\rFarbsensor: {sensor.fault:<60}", end="", flush=True)
+                continue
             name = classify(raw, sensor.calibration)
             print(f"\r{NAMES.get(name, 'unsicher'):<8}  R {raw[0]:>5}  G {raw[1]:>5}  B {raw[2]:>5}  C {raw[3]:>5}   ",
                   end="", flush=True)

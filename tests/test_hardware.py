@@ -18,6 +18,7 @@ from hardware.color_sensor import load_calibration as load_color_calibration
 from hardware.ultrasonic import Ultrasonic, load_calibration
 import tools.calibrate_color as calibrate_color
 from tools.calibrate_color import saved_colors
+from navigation.maze_map import TileType
 from tools.calibrate_ultrasonic import fit_line
 from tests.fakes import FakeBrickPi3
 
@@ -49,6 +50,154 @@ class MotorsFloatTest(unittest.TestCase):
         with self.assertLogs("motors", "WARNING"):
             motors.float()
         self.assertEqual(len(motors.bp.sent), config.MOTOR_FLOAT_TRIES)
+
+
+class MotorsReconnectTest(unittest.TestCase):
+    """Fehler am BrickPi3 bleiben in Motors: None statt Ausnahme, Verbindung wird selbst neu aufgebaut (seit 2026-12-02)."""
+
+    def setUp(self):
+        FakeBrickPi3.lose = FakeBrickPi3.absent = 0
+        for patch in (mock.patch.object(hardware.motors, "brickpi3", types.SimpleNamespace(BrickPi3=FakeBrickPi3)),
+                      mock.patch.object(config, "MOTOR_RETRY_S", 0.0)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def expected(self):
+        return tuple(100 * getattr(FakeBrickPi3, f"PORT_{config.MOTOR_PORTS[s]}") * config.MOTOR_DIRECTION[s] for s in ("left", "right"))
+
+    def test_single_error_is_retried(self):
+        motors = Motors()
+        motors.bp.fail = 1
+        self.assertEqual(motors.positions(), self.expected())
+        self.assertEqual(motors.errors, 1)
+
+    def test_lasting_errors_give_none_then_reconnect(self):
+        motors = Motors()
+        first = motors.bp
+        first.fail = 99
+        for _ in range(config.MOTOR_FAIL_RECONNECT):
+            self.assertIsNone(motors.positions())
+        self.assertIsNone(motors.bp)                     # Verbindung verworfen
+        self.assertTrue(motors.fault)
+        motors.set_dps(100, 100)                        # baut neu auf (neues Objekt), keine Ausnahme
+        self.assertIsNot(motors.bp, first)
+        self.assertEqual(motors.positions(), self.expected())
+        self.assertEqual((motors.fault, motors.restarts), ("", 1))
+
+    def test_absent_at_start_connects_later(self):
+        FakeBrickPi3.absent = 99
+        motors = Motors()                               # kein Fehler beim Anlegen
+        self.assertIsNone(motors.bp)
+        self.assertIsNone(motors.positions())           # weitere Versuche scheitern noch
+        self.assertIsNone(motors.battery())
+        self.assertEqual(motors.power(), (None, None))
+        FakeBrickPi3.absent = 0                         # BrickPi3 antwortet wieder
+        motors.float()                                  # verbindet und schaltet stromlos
+        self.assertEqual(motors.battery(), 8.0)
+        self.assertIsNotNone(motors.bp)
+        self.assertEqual(motors.positions(), self.expected())
+
+    def test_reconnect_is_rate_limited(self):
+        FakeBrickPi3.absent = 99
+        with mock.patch.object(config, "MOTOR_RETRY_S", 60.0):
+            motors = Motors()
+            left = FakeBrickPi3.absent
+            for _ in range(10):
+                motors.positions()
+            self.assertEqual(FakeBrickPi3.absent, left)  # in der Sperrzeit kein neuer Versuch
+        FakeBrickPi3.absent = 0
+
+    def test_missing_library_is_an_error(self):
+        with mock.patch.object(hardware.motors, "brickpi3", None):
+            with self.assertRaises(RuntimeError):
+                Motors()
+
+
+class FakeColorBus:
+    """TCS34725 an I2C: `alive` False = keine Antwort; `data` = R, G, B, C der nächsten Messung."""
+
+    def __init__(self):
+        self.alive = True
+        self.data = (100, 120, 90, 400)
+        self.writes = []
+
+    def _check(self):
+        if not self.alive:
+            raise OSError("kein ACK")
+
+    def read_byte_data(self, addr, reg):
+        self._check()
+        return 0x44 if reg & 0x1F == 0x12 else 0
+
+    def write_byte_data(self, addr, reg, value):
+        self._check()
+        self.writes.append((reg & 0x1F, value))
+
+    def read_i2c_block_data(self, addr, reg, n):
+        self._check()
+        r, g, b, c = self.data
+        return [v for x in (c, r, g, b) for v in (x & 0xFF, x >> 8)]
+
+    def close(self):
+        pass
+
+
+class ColorSensorReconnectTest(unittest.TestCase):
+    """Fehler am Farbsensor bleiben in ColorSensor: None statt Ausnahme, neu einrichten ohne zu warten (seit 2026-12-02)."""
+
+    def setUp(self):
+        import hardware.color_sensor as color_mod
+        self.bus = FakeColorBus()
+        self.clock = types.SimpleNamespace(t=100.0)
+        self.clock.monotonic = lambda: self.clock.t
+        self.clock.sleep = lambda s: setattr(self.clock, "t", self.clock.t + s)
+        for patch in (mock.patch.object(color_mod, "SMBus", lambda n: self.bus), mock.patch.object(color_mod, "time", self.clock),
+                      mock.patch.object(config, "COLOR_RETRY_S", 1.0)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        from hardware.color_sensor import ColorSensor
+        self.make = lambda: ColorSensor(Path("/nicht/da.json"))
+
+    def test_reads_normally(self):
+        sensor = self.make()
+        self.assertEqual(sensor.read_raw(), self.bus.data)
+        self.assertEqual(sensor.fault, "")
+
+    def test_error_gives_none_and_sets_up_again(self):
+        sensor = self.make()
+        self.bus.alive = False
+        self.assertIsNone(sensor.read_raw())
+        self.assertTrue(sensor.fault.startswith("keine Antwort"))
+        self.assertIsNone(sensor.read_raw())             # sofortiger Versuch scheitert, danach erst nach COLOR_RETRY_S
+        self.bus.alive = True
+        self.assertIsNone(sensor.read_raw())             # noch in der Sperrzeit
+        self.clock.t += config.COLOR_RETRY_S
+        self.assertIsNone(sensor.read_raw())             # eingerichtet, erste Messung noch nicht fertig (ohne zu warten)
+        self.clock.t += sensor.integration_s + 0.01
+        self.assertEqual(sensor.read_raw(), self.bus.data)
+        self.assertEqual((sensor.fault, sensor.restarts), ("", 1))
+        self.assertEqual(sensor.read_tile(), TileType.NORMAL)
+
+    def test_all_zero_means_reset_sensor(self):
+        sensor = self.make()
+        self.bus.data = (0, 0, 0, 0)
+        self.bus.writes.clear()
+        self.assertIsNone(sensor.read_raw())
+        self.assertIsNone(sensor.read_raw())             # gleich neu eingerichtet, Messung noch nicht fertig
+        self.assertIn((0x00, 0x03), self.bus.writes)     # PON | AEN
+        self.assertIsNone(sensor.read_color())
+
+    def test_absent_at_start(self):
+        self.bus.alive = False
+        sensor = self.make()                             # kein Fehler beim Anlegen
+        self.assertIsNone(sensor.read_raw())
+        self.assertTrue(sensor.fault)
+
+    def test_missing_library_has_clear_message(self):
+        import hardware.color_sensor as color_mod
+        with mock.patch.object(color_mod, "SMBus", None):
+            with self.assertRaisesRegex(RuntimeError, "smbus2"):
+                self.make()
 
 
 class UltrasonicCalibrationTest(unittest.TestCase):

@@ -49,7 +49,7 @@ GPIO_CHIP = 0               # gpiochip0 = GPIO-Leiste des Pi 5 (pinctrl-rp1)
 WALL_THRESHOLD_CM = 20.0    # Karte: in der Kachelmitte gemessener Abstand kleiner als das = Wand
 US_READINGS = 3             # so viele Messungen pro Sensor, wenn im Stand Wände gemessen werden (Median)
 US_BLIND_WARN = "Alle drei Ultraschallsensoren ohne Echo: Versorgung (3,3 V, GND) und Kabel prüfen"
-US_BLIND_STOP = 2           # so viele Wandmessungen hintereinander ganz ohne Echo (alle drei Sensoren) = Lauf anhalten
+US_BLIND_STOP = 2           # so viele Wandmessungen hintereinander ganz ohne Echo (alle drei Sensoren) = stehen bleiben und warten, bis einer wieder antwortet
 US_CALIBRATION_FILE = PROJECT_DIR / "data" / "ultrasonic.json"   # tools/calibrate_ultrasonic.py
 US_CALIBRATION_CM = (5.0, 10.0, 20.0, 40.0)  # Kalibrieren: Brett in diesen Abständen vor die Sensorfläche
 US_CALIBRATION_READINGS = 15                 # Kalibrieren: so viele Messungen je Abstand (Median)
@@ -58,6 +58,7 @@ US_CALIBRATION_READINGS = 15                 # Kalibrieren: so viele Messungen j
 COLOR_I2C_BUS = 1
 COLOR_I2C_ADDRESS = 0x29
 COLOR_INTEGRATION_MS = 24.0     # Messdauer, 2,4 ms Schritte
+COLOR_RETRY_S = 1.0             # Farbsensor antwortet nicht: höchstens so oft neu einrichten (beim ersten Fehler sofort)
 COLOR_GAIN = 60                 # 1, 4, 16 oder 60
 COLOR_CALIBRATION_FILE = PROJECT_DIR / "data" / "colors.json"   # tools/calibrate_color.py
 COLOR_NAMES = ("white", "black", "blue", "silver", "red")
@@ -73,6 +74,8 @@ MOTOR_PORTS = {"left": "B", "right": "C"}   # geprüft 2026-11-04
 MOTOR_DIRECTION = {"left": -1, "right": -1}  # -1, wenn die Kette bei positiver Drehzahl rückwärts läuft. Geprüft 2026-11-04
 MOTOR_FLOAT_CHECK_S = 0.01  # Motoren stromlos: so lange warten, dann nachlesen, ob beide es melden
 MOTOR_FLOAT_TRIES = 5       # so oft höchstens schicken (einzelne Nachrichten an den BrickPi3 gehen verloren)
+MOTOR_RETRY_S = 1.0         # BrickPi3 antwortet nicht: Verbindung höchstens so oft neu aufbauen (bei jedem Zugriff versucht, ohne zu warten)
+MOTOR_FAIL_RECONNECT = 3    # so viele gescheiterte Zugriffe hintereinander (je mit einer Wiederholung) = Verbindung neu aufbauen
 MOTOR_DEG_PER_CM = 18.29    # Encodergrad pro cm Fahrstrecke. Eingemessen 2026-11-04 (1802 Grad = 98,5 cm)
 MOTOR_DEG_PER_90 = 345.0    # Encodergrad je Kette für eine 90°-Drehung auf der Stelle. Eingemessen und bestätigt 2026-11-04 (360° am Stück)
 # Kettenfaktor (Drift-Ausgleich, nur beim Geradeausfahren): Drehzahl der rechten Kette mal diesem Wert
@@ -367,6 +370,8 @@ ROBOT_LINK_RETRY_S = 2.0    # Webseite nicht erreichbar: so oft neu versuchen
 ROBOT_PUBLISH_S = 0.1       # höchstens so oft Daten an die Webseite schicken
 IDLE_SENSOR_S = 0.3         # im Stand die Sensoren so oft lesen (für die Anzeige)
 HARDWARE_RETRY_S = 5.0      # Hardware antwortet nicht: so oft neu versuchen
+HARDWARE_WAIT_S = 0.1       # im Lauf: antwortet ein Teil nicht (BrickPi3), so oft neu nachsehen, bis es wieder da ist (der Roboter wartet an Ort und Stelle)
+US_BLIND_RETRY_S = 0.5      # alle Ultraschallsensoren ohne Echo: so oft neu messen, bis einer wieder antwortet (der Roboter steht so lange)
 BATTERY_LOW_V = 9.0         # darunter Warnung auf der Webseite
 BATTERY_READ_S = 1.0        # Akkuspannung so oft lesen
 

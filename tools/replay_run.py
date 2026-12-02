@@ -112,8 +112,9 @@ class ReplayMotors:
     def __init__(self, replay: Replay):
         self.replay = replay
 
-    def positions(self) -> tuple[float, float]:
-        return tuple(self.replay.take("motors.positions"))
+    def positions(self) -> tuple[float, float] | None:
+        values = self.replay.take("motors.positions")
+        return None if values is None else tuple(values)      # None: BrickPi3 antwortete nicht
 
     def set_dps(self, left: float, right: float):
         self.replay.take("motors.set_dps", (left, right))
@@ -156,8 +157,9 @@ class ReplayColor:
         self.last_raw = None
         self.last_color = None
 
-    def read_raw(self) -> tuple[int, int, int, int]:
-        self.last_raw = tuple(self.replay.take("color.read_raw"))
+    def read_raw(self) -> tuple[int, int, int, int] | None:
+        raw = self.replay.take("color.read_raw")
+        self.last_raw = None if raw is None else tuple(raw)    # None: Sensor antwortete nicht
         return self.last_raw
 
 

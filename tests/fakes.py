@@ -123,14 +123,37 @@ class BlindUltrasonic(FakeUltrasonic):
 
 
 class FakeBrickPi3:
-    """BrickPi3 ohne Hardware: Port-Bits wie im Original, die ersten `lose` Schreibbefehle gehen verloren."""
+    """BrickPi3 ohne Hardware: Port-Bits wie im Original, die ersten `lose` Schreibbefehle gehen verloren. `absent`: so oft scheitert
+    das Anlegen noch (keine SPI-Antwort); `fail` (je Objekt): so viele Zugriffe scheitern mit OSError."""
     PORT_A, PORT_B, PORT_C, PORT_D = 1, 2, 4, 8
     MOTOR_FLOAT = -128
     lose = 0
+    absent = 0
 
     def __init__(self):
+        if FakeBrickPi3.absent > 0:
+            FakeBrickPi3.absent -= 1
+            raise OSError("No SPI response")
         self.power = {p: 0 for p in (1, 2, 4, 8)}
         self.sent = []
+        self.fail = 0
+
+    def _maybe_fail(self):
+        if self.fail > 0:
+            self.fail -= 1
+            raise OSError("No SPI response")
+
+    def get_motor_encoder(self, port: int):
+        self._maybe_fail()
+        return 100 * port
+
+    def get_voltage_battery(self):
+        self._maybe_fail()
+        return 8.0
+
+    def set_motor_dps(self, port: int, dps: int):
+        self._maybe_fail()
+        self.sent.append((port, ("dps", dps)))
 
     def set_motor_power(self, ports: int, power: int):
         self.sent.append((ports, power))

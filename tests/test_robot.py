@@ -7,6 +7,7 @@ der Startkachel. Die Zeit läuft im Nachbau SPEEDUP-mal so schnell, damit die Te
 import json
 import math
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ from unittest import mock
 
 import config
 from hardware.color_sensor import classify
-from hardware.robot import (HeadingEstimate, LackOfProgress, RealRobot, RunStopped, SensorsBlind, arrival_fix, arrival_target,
+from hardware.robot import (HeadingEstimate, LackOfProgress, RealRobot, RunStopped, arrival_fix, arrival_target,
                             stop_distance, stop_median)
 from navigation.maze_map import TileType
 from navigation.robot_interface import MoveStatus
@@ -27,12 +28,37 @@ class SensorsBlindTest(unittest.TestCase):
         body = Body(wall_cm=None)
         return RealRobot(FakeMotors(body), ultrasonic(body), FakeColor(body))
 
-    def test_stops_after_repeated_blind_measurements(self):
+    def test_waits_after_repeated_blind_measurements_until_echo(self):
+        """Seit 2026-12-02: kein Abbruch des Laufs mehr, er steht und misst neu, bis ein Sensor wieder antwortet."""
         robot = self.make()
         robot.start_clock()
-        robot.read_walls()                  # einmal ganz ohne Echo: noch kein Abbruch, aber Warnung
+        robot.read_walls()                  # einmal ganz ohne Echo: noch kein Warten, aber Warnung
         self.assertTrue(robot.us_blind())
-        with self.assertRaises(SensorsBlind):
+        seen = []
+        robot.trace = lambda what, **v: seen.append(what)
+        calls = {"n": 0}
+        blind_measure = robot.us.measure
+
+        def measure(side):                  # nach ein paar Versuchen kommt wieder ein Echo
+            calls["n"] += 1
+            if calls["n"] > 9:
+                robot.us.last[side] = 12.0
+                return 12.0
+            return blind_measure(side)
+
+        robot.us.measure = measure
+        walls = robot.read_walls()
+        self.assertIn("ultraschall_blind", seen)
+        self.assertIn("ultraschall_zurück", seen)
+        self.assertEqual(robot.blind_streak, 0)
+        self.assertTrue(all(walls.values()))
+
+    def test_blind_wait_ends_with_buttons(self):
+        robot = self.make()
+        robot.start_clock()
+        robot.read_walls()
+        threading.Timer(0.3, robot.interrupt, ("stop",)).start()
+        with self.assertRaises(RunStopped):
             robot.read_walls()
 
     def test_one_sensor_with_echo_is_fine(self):
@@ -78,13 +104,51 @@ class SensorsBlindTest(unittest.TestCase):
             threading.Timer(0.1, program.presses.put, ["stop"]).start()
             self.assertFalse(program.double_press())                 # anderer Taster zählt nicht
 
-    def test_competition_stops_with_message(self):
+    def test_competition_waits_instead_of_stopping(self):
+        """Seit 2026-12-02 beendet „alle Sensoren blind“ den Lauf nicht mehr: er steht und wartet (hier bis zum Zeitende)."""
         from main import competition
         from navigation.explorer import Explorer
         robot = self.make()
         explorer = Explorer(robot)
-        self.assertFalse(competition(robot, explorer, lambda: "stop"))
-        self.assertIn("Ultraschall", explorer.mode)
+        with mock.patch.object(config, "TIME_LIMIT_S", config.CALIBRATION_TIME_S + 1.0):
+            self.assertFalse(competition(robot, explorer, lambda: "stop"))
+        self.assertEqual(explorer.mode, "Zeit abgelaufen")
+        self.assertEqual(robot.action, "Ultraschall ausgefallen")
+
+
+class HardwareWaitTest(unittest.TestCase):
+    """Antwortet der BrickPi3 nicht (Motors liefert None), wartet der Fahrcode an Ort und Stelle und fährt danach weiter (seit 2026-12-02,
+    vorher brach eine Ausnahme den Lauf ab)."""
+
+    def test_forward_waits_while_brickpi_does_not_answer(self):
+        body = Body(wall_cm=None)
+        motors = FakeMotors(body)
+        real = motors.positions
+        calls = {"n": 0}
+        gone = int(config.STALL_S / config.HARDWARE_WAIT_S) + 3      # länger weg als der Stillstandswächter erlaubt
+
+        def positions():
+            calls["n"] += 1
+            return None if 15 <= calls["n"] < 15 + gone else real()
+
+        motors.positions = positions
+        robot = RealRobot(motors, FakeUltrasonic(body), FakeColor(body))
+        seen = []
+        robot.trace = lambda what, **v: seen.append(what)
+        result = robot.forward(set())
+        self.assertIs(result.status, MoveStatus.OK)                 # die Wartezeit zählt nicht als Stillstand (kein „blockiert“)
+        self.assertEqual((seen.count("motoren_weg"), seen.count("motoren_zurück")), (1, 1))
+        self.assertAlmostEqual(body.x, TILE, delta=3.0)
+        self.assertGreaterEqual(robot._held_s, config.STALL_S)
+
+    def test_wait_ends_with_buttons(self):
+        body = Body(wall_cm=None)
+        motors = FakeMotors(body)
+        motors.positions = lambda: None
+        robot = RealRobot(motors, FakeUltrasonic(body), FakeColor(body))
+        threading.Timer(0.3, robot.interrupt, ("stop",)).start()
+        with self.assertRaises(RunStopped):
+            robot.forward(set())
 
 
 class ProgramTest(unittest.TestCase):
