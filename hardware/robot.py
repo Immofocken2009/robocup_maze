@@ -21,12 +21,12 @@ from itertools import cycle
 # Die verschobenen Namen bleiben aus hardware.robot importierbar (bestehender Code, Tests).
 import config
 from hardware.color_sensor import COLOR_TO_TILE, ColorSensor
-from hardware.drive_math import (StallWatch, arrival_fix, arrival_target, centering_plan, stop_distance,  # noqa: F401
+from hardware.drive_math import (EchoWatch, StallWatch, arrival_fix, arrival_target, centering_plan, stop_distance,  # noqa: F401
                                  stop_distance_back, stop_median)
 from hardware.gyro import GAP
 from hardware.motors import Motors
 from hardware.steering import STEER_TEXT, HeadingEstimate, Steering, _clamp, fit_slope  # noqa: F401
-from hardware.ultrasonic import Ultrasonic
+from hardware.ultrasonic import NAMES, Ultrasonic
 from navigation.maze_map import TileType
 from navigation.robot_interface import MoveResult, MoveStatus, RobotInterface
 
@@ -80,10 +80,13 @@ class RealRobot(RobotInterface):
         self.action = "bereit"
         self.detail = ""
         self.motion: dict | None = None     # {"forward_cm": x} oder {"turn_deg": x}, seit Aktionsbeginn
-        self.walls: dict[str, bool] | None = None   # zuletzt erkannte Wände
+        self.walls: dict[str, bool | None] | None = None   # zuletzt erkannte Wände (None = Sensor ausgefallen, unbekannt)
         self.floor: TileType | None = None          # zuletzt erkannter Boden
         self._wall_values = None    # letzte Wandmessung, solange der Roboter seither nicht gefahren oder gedreht ist
         self.blind_streak = 0       # Wandmessungen hintereinander, bei denen alle drei Sensoren kein Echo hatten
+        self.echo_watch = EchoWatch()   # einzelner Ultraschallsensor ausgefallen (lange kein Echo): seine Seite gilt in read_walls als unbekannt
+        self._polling = False       # poll_sensors misst gerade (nur Anzeige, nicht aufgezeichnet: zählt nicht für den EchoWatch)
+        self._watch_echoes()
         self._held_s = 0.0          # so lange hat der Fahrcode insgesamt auf Hardware gewartet (zählt nicht als Stillstand)
         self._stall_clock = _HoldClock(self)
         self.encoders = (0.0, 0.0)
@@ -121,11 +124,41 @@ class RealRobot(RobotInterface):
         self.light = 0              # Helligkeit der Identification Light in % (nur Anzeige)
         self.speed_factor = 1.0     # Fahrtempo vorwärts (Explorer setzt es > 1 auf bekannten Strecken)
 
+    def _watch_echoes(self):
+        """Jede Ultraschallmessung (auch die in median, median_fast, read_all) an den EchoWatch melden. Die Messung selbst bleibt unverändert
+        (gleiche Hardware-Aufrufe, das Nachrechnen bleibt 1:1); die Aufzeichnung hängt sich später außen herum (Recorder.attach)."""
+        measure = self.us.measure
+
+        def watched(side):
+            cm = measure(side)
+            if not self._polling:
+                self._echo_seen(side, cm)
+            return cm
+        self.us.measure = watched
+
+    def _echo_seen(self, side: str, cm: float | None):
+        event = self.echo_watch.sample(side, cm)
+        if event == "aus":
+            self.trace("us_ausfall", seite=side, **self.echo_watch.info(side))
+            self.on_change()
+        elif event == "zurück":
+            self.trace("us_zurück", seite=side, wert=cm)
+            self.on_change()
+
+    def us_warning(self) -> str | None:
+        """Für die Anzeige: einzelne Ultraschallsensoren, die als ausgefallen gelten."""
+        failed = [NAMES[side] for side in EchoWatch.SIDES if self.echo_watch.failed[side]]
+        if not failed:
+            return None
+        return (f"Ultraschall {', '.join(failed)}: lange kein Echo, gilt als ausgefallen (Seite unbekannt, wird mit einem anderen Sensor "
+                f"nachgemessen). Kabel prüfen")
+
     # --- Steuerung durch main.py ------------------------------------------------
 
     def start_clock(self, calibration_s: float = config.CALIBRATION_TIME_S):
         """Uhr starten; calibration_s: so viel der Spielzeit ist schon verbraucht (Kalibrieren)."""
         self._tile_reset()
+        self.echo_watch.reset()
         self.calibration_s = calibration_s
         self.started_at = self.clock.monotonic()
         self.heading_ref, self.heading_trim, self._trim_set = None, 0.0, False     # der Start steht gerade: die Richtung jetzt ist Sollrichtung 0
@@ -142,6 +175,7 @@ class RealRobot(RobotInterface):
         self.walls = None
         self.floor = None
         self.blind_streak = 0
+        self.echo_watch.reset()
         self.rear_free_cm = None
         self.front_free_cm = None
         self._front_fresh = None
@@ -186,7 +220,11 @@ class RealRobot(RobotInterface):
 
     def poll_sensors(self):
         """Im Stand alle Sensoren einmal lesen (für die Anzeige)."""
-        self.us.read_all()
+        self._polling = True
+        try:
+            self.us.read_all()
+        finally:
+            self._polling = False
         self.color.read_color()
         positions = self.motors.positions()
         if positions is not None:                   # None: BrickPi3 antwortet gerade nicht (letzte Werte bleiben in der Anzeige)
@@ -225,14 +263,16 @@ class RealRobot(RobotInterface):
             setattr(config, name, values.get(name, default))
         self.trace("einstellungen", werte={name: getattr(config, name) for name in self._defaults})
 
-    def read_walls(self) -> dict[str, bool]:
+    def read_walls(self) -> dict[str, bool | None]:
         self._begin("misst Wände")
         if self._front_fresh is not None:       # vorne schon am Kachelende gemessen (`_settle`): nur die Seiten messen
             values = {"front": self._front_fresh,
                       **{side: self.us.median_fast(side, config.US_READINGS) for side in ("left", "right")}}
         else:
             values = self.us.read_all(config.US_READINGS)
-        self.walls = {side: v is not None and v < config.WALL_THRESHOLD_CM for side, v in values.items()}
+        # Sensor ausgefallen (EchoWatch): seine Seite ist unbekannt (None), nicht „offen“
+        self.walls = {side: None if self.echo_watch.failed[side] else v is not None and v < config.WALL_THRESHOLD_CM
+                      for side, v in values.items()}
         self.trace("wände", werte=values, wände=self.walls)
         self._wall_values = values
         self._tile_sample(values)
@@ -391,6 +431,11 @@ class RealRobot(RobotInterface):
         self._front_fresh = front
 
     def forward(self, avoid: set[TileType]) -> MoveResult:
+        result = self._drive_forward(avoid)
+        self.echo_watch.moved()
+        return result
+
+    def _drive_forward(self, avoid: set[TileType]) -> MoveResult:
         values, front, source = self._start_values()
         if front is not None and front < config.WALL_THRESHOLD_CM:
             self.set_action("Wand vorne", f"{front:.1f} cm")
@@ -633,6 +678,11 @@ class RealRobot(RobotInterface):
         return sign * config.CONTACT_ANGLE_DEG
 
     def backward(self) -> MoveResult:
+        result = self._drive_backward()
+        self.echo_watch.moved()
+        return result
+
+    def _drive_backward(self) -> MoveResult:
         """Eine Kachel rückwärts (Blickrichtung bleibt), nur auf eine besuchte Kachel (Farbsensor sitzt vorne).
 
         Vorzeichen (alles gegen die Fahrtrichtung `direction` = −1 geprüft, Rechnung im Kopf der Entscheidung 2026-11-11):
@@ -821,9 +871,11 @@ class RealRobot(RobotInterface):
 
     def turn_left(self):
         self._turn(-1)
+        self.echo_watch.turned()
 
     def turn_right(self):
         self._turn(1)
+        self.echo_watch.turned()
 
     def wait(self, seconds: float):
         self._begin("wartet")

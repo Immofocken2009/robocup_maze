@@ -100,6 +100,10 @@ class MazeMap:
         self._last_known[edge] = now
         return flipped
 
+    def votes(self, pos: Pos, d: Dir) -> int:
+        """Stimmenzähler der Kante (> 0 Wand, < 0 offen, 0 Gleichstand oder unbekannt)."""
+        return self._votes.get(self._edge(pos, d), 0)
+
     def wall(self, pos: Pos, d: Dir) -> bool | None:
         edge = self._edge(pos, d)
         votes = self._votes.get(edge, 0)

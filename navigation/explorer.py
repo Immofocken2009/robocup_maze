@@ -8,6 +8,7 @@ from navigation.pathfinding import estimate_time, follow, plan_path
 from navigation.robot_interface import MoveStatus, RobotInterface
 
 START: Pos = (0, 0)
+SIDE_NAMES = {"front": "vorne", "left": "links", "right": "rechts"}
 
 
 class Explorer:
@@ -39,6 +40,12 @@ class Explorer:
         self.block_walls: list[tuple[Pos, Dir]] = []        # durch „Blockiert“ als Wand eingetragene Kanten (für die Freigabe, wenn kein Weg bleibt)
         self.relaxed: set[tuple[Pos, Pos]] = set()          # schon einmal wieder freigegebene Kanten (je Kante nur einmal)
         self.relocations = 0            # wie oft die Position über das Wandmuster korrigiert wurde
+        # Ausgefallene Ultraschallsensoren: `ignored` = widersprechen der Karte (US_MAP_MISSES mal „offen“ an einer sicheren Wand, während die
+        # anderen passen), ihre Messung zählt nicht; `down` = Seiten, die in der letzten Messung unbekannt waren (Roboter meldet den Sensor als
+        # ausgefallen oder er ist ignoriert): unbekannte Kanten misst er durch Drehen mit einem anderen Sensor nach (`_fill_unknown`).
+        self.ignored: set[str] = set()
+        self.down: set[str] = set()
+        self._misses: dict[str, int] = {}
 
     # --- Hauptablauf ----------------------------------------------------------
 
@@ -81,6 +88,7 @@ class Explorer:
     def _explore(self):
         self.stop_reason = None
         while True:
+            self._fill_unknown()
             targets = self._targets()
             if not targets:
                 if self._red_waiting():
@@ -161,17 +169,56 @@ class Explorer:
             self.planned = _tiles_ahead(states[i:])
             self.on_update()
             if action in ("L", "R"):
-                left = action == "L"
-                t0 = self.robot.time()
-                turn = self.robot.turn_left if left else self.robot.turn_right
-                turn()
-                self._measured("T", t0)
-                self.heading = self.heading.left() if left else self.heading.right()
+                self._turn(action)
             elif not self._forward(backward=action == "B"):
                 break
             i += 1
         self.planned = []
         self.on_update()
+
+    def _turn(self, action: str):
+        """90° drehen ("L" oder "R") und die Blickrichtung nachführen."""
+        left = action == "L"
+        t0 = self.robot.time()
+        turn = self.robot.turn_left if left else self.robot.turn_right
+        turn()
+        self._measured("T", t0)
+        self.heading = self.heading.left() if left else self.heading.right()
+
+    def _fill_unknown(self):
+        """Ein Ultraschallsensor gilt als ausgefallen (oder widerspricht der Karte): Kanten der jetzigen Kachel, die deshalb unbekannt sind,
+        mit einem funktionierenden Sensor nachmessen. Er dreht sich so, dass möglichst viele unbekannte Kanten vor einem funktionierenden Sensor
+        liegen (bei Gleichstand die kürzere Drehung), misst und wiederholt das, bis nichts mehr zu holen ist. Nur wenn die Zeit für die Drehung
+        und den Heimweg reicht."""
+        for _ in range(3):
+            if not self.down or self.pos not in self.maze.visited:
+                return
+            unknown = {d for d in Dir if self.maze.wall(self.pos, d) is None}
+            turn = self._measure_turn(unknown)
+            if not turn or not self._enough_time_for(turn):
+                return
+            self.trace("nachmessen", position=self.pos, blick=self.heading.name, unbekannt=sorted(d.name for d in unknown),
+                       drehung="".join(turn), ausgefallen=sorted(self.down))
+            self._log(f"Ultraschall {', '.join(SIDE_NAMES[s] for s in sorted(self.down))} ausgefallen: "
+                      f"{'/'.join(sorted(d.name for d in unknown))} bei {self.pos} mit anderem Sensor nachmessen")
+            for action in turn:
+                self._turn(action)
+            self._sense_walls()
+            self.on_update()
+
+    def _measure_turn(self, unknown: set[Dir]) -> list[str] | None:
+        """Drehung ("R", "L" oder "RR"), nach der funktionierende Sensoren die meisten unbekannten Kanten sehen. None = keine hilft."""
+        working = [side for side in SIDE_NAMES if side not in self.down]
+        best, best_seen = None, 0
+        for turn in (["R"], ["L"], ["R", "R"]):
+            heading = self.heading
+            for action in turn:
+                heading = heading.left() if action == "L" else heading.right()
+            faces = {"front": heading, "left": heading.left(), "right": heading.right()}
+            seen = len({faces[side] for side in working} & unknown)
+            if seen > best_seen:
+                best, best_seen = turn, seen
+        return best
 
     def _forward(self, backward: bool = False) -> bool:
         """Eine Kachel vorwärts, bei backward rückwärts (Blickrichtung bleibt, nur auf besuchte Kacheln geplant).
@@ -254,17 +301,18 @@ class Explorer:
     def _sides(self) -> dict[str, Dir]:
         return {"front": self.heading, "left": self.heading.left(), "right": self.heading.right()}
 
-    def _mismatches(self, pos: Pos, measured: dict[str, bool]) -> tuple[int, int]:
-        """(Widersprüche, bekannte Kanten) zwischen der Messung und der Karte an `pos` (nur Kanten mit bekanntem Wert zählen)."""
+    def _mismatches(self, pos: Pos, measured: dict[str, bool | None]) -> tuple[int, int]:
+        """(Widersprüche, bekannte Kanten) zwischen der Messung und der Karte an `pos` (nur Kanten mit bekanntem Wert und gemessene
+        Seiten zählen; None = Sensor ausgefallen)."""
         known = bad = 0
         for side, d in self._sides().items():
             value = self.maze.wall(pos, d)
-            if value is not None:
+            if value is not None and measured.get(side) is not None:
                 known += 1
                 bad += value != measured[side]
         return bad, known
 
-    def _locate(self, measured: dict[str, bool]) -> Pos | None:
+    def _locate(self, measured: dict[str, bool | None]) -> Pos | None:
         """Besuchte Kachel in der Nähe (höchstens LOCATE_RADIUS Kacheln entfernt), deren bekannte Wände alle zur Messung passen
         (mindestens LOCATE_MIN_EDGES bekannte Kanten). Mehrere passende Kacheln (z.B. gleiche Gänge) oder keine: None."""
         found = []
@@ -281,7 +329,7 @@ class Explorer:
         """Wände der aktuellen Kachel messen und mit der Karte abgleichen. Widersprechen mindestens LOCATE_MISMATCH bekannte Kanten
         und passt das Muster zu genau einer besuchten Nachbarkachel, war die Position falsch (Fehler der Wegstrecke): Position
         korrigieren. Sonst die Messung als Stimmen eintragen. True = Position korrigiert (neu planen)."""
-        measured = self.robot.read_walls()
+        measured = self._read_walls()
         bad, known = self._mismatches(self.pos, measured)
         cand = None
         if bad >= config.LOCATE_MISMATCH:
@@ -311,11 +359,55 @@ class Explorer:
                 freed = True
         return freed
 
-    def _sense_walls(self, measured: dict[str, bool] | None = None):
-        """Jede Messung ist eine Stimme für die Kante (Wand +1, offen -1, auch bei schon bekannten Kanten): ein einzelner
-        Messfehler kippt nichts, wiederholte Gegenstimmen korrigieren die Karte."""
+    def _read_walls(self) -> dict[str, bool | None]:
+        """Wände messen. None = unbekannt: der Roboter meldet den Sensor als ausgefallen (lange kein Echo) oder der Sensor widerspricht
+        der Karte (`_trusted`). Merkt sich in `down`, welche Seiten unbekannt waren."""
+        measured = self._trusted(self.robot.read_walls())
+        self.down = {side for side, value in measured.items() if value is None}
+        return measured
+
+    def _trusted(self, raw: dict[str, bool | None]) -> dict[str, bool | None]:
+        """Messung gegen die Karte prüfen, je Sensor: meldet er „offen“, wo die Karte eine sichere Wand kennt (mindestens WALL_VOTE_HARD − 1
+        Stimmen, nicht durch „Blockiert“ gesetzt), während alle anderen Sensoren mit bekannter Kante zur Karte passen (die Position stimmt also),
+        zählt das als Widerspruch dieses Sensors. US_MAP_MISSES Widersprüche hintereinander: der Sensor wird ignoriert (Seite None), bis er wieder
+        eine Wand meldet, wo die Karte eine sichere kennt. Eine passende Messung setzt die Zählung zurück."""
         sides = self._sides()
-        for side, present in (measured or self.robot.read_walls()).items():
+        known = {side: self.maze.wall(self.pos, d) for side, d in sides.items()}
+        blocked = {self.maze.edge(p, d) for p, d in self.block_walls}
+        for side, value in raw.items():
+            if value is None:
+                continue
+            d = sides[side]
+            sure = (self.maze.votes(self.pos, d) >= config.WALL_VOTE_HARD - 1
+                    and self.maze.edge(self.pos, d) not in blocked)
+            if side in self.ignored:
+                if value and sure:
+                    self.ignored.discard(side)
+                    self._misses[side] = 0
+                    self.trace("sensor_zurück", seite=side, position=self.pos, blick=self.heading.name)
+                    self._log(f"Ultraschall {SIDE_NAMES[side]} passt wieder zur Karte, zählt wieder")
+                continue
+            if known[side] is None:
+                continue
+            others = [(known[o], v) for o, v in raw.items()
+                      if o != side and v is not None and o not in self.ignored and known[o] is not None]
+            if not value and sure and others and all(k == v for k, v in others):
+                self._misses[side] = self._misses.get(side, 0) + 1
+                self.trace("sensor_widerspruch", seite=side, position=self.pos, blick=self.heading.name, folge=self._misses[side])
+                if self._misses[side] >= config.US_MAP_MISSES:
+                    self.ignored.add(side)
+                    self._log(f"Ultraschall {SIDE_NAMES[side]} meldet {self._misses[side]}× offen an sicheren Wänden, wird ignoriert")
+            elif value == known[side]:
+                self._misses[side] = 0
+        return {side: None if side in self.ignored else value for side, value in raw.items()}
+
+    def _sense_walls(self, measured: dict[str, bool | None] | None = None):
+        """Jede Messung ist eine Stimme für die Kante (Wand +1, offen -1, auch bei schon bekannten Kanten): ein einzelner
+        Messfehler kippt nichts, wiederholte Gegenstimmen korrigieren die Karte. Unbekannte Seiten (None, Sensor ausgefallen) zählen nicht."""
+        sides = self._sides()
+        for side, present in (measured or self._read_walls()).items():
+            if present is None:
+                continue
             d = sides[side]
             if self.maze.wall(self.pos, d) not in (None, present):
                 self._contradiction(self.pos, step(self.pos, d))

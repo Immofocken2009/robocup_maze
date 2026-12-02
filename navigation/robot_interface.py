@@ -27,8 +27,9 @@ class RobotInterface(ABC):
     speed_factor = 1.0      # Fahrtempo vorwärts relativ zum Normalen; der Explorer setzt es > 1 auf bekannten Strecken (kachelweise Roboter ignorieren es)
 
     @abstractmethod
-    def read_walls(self) -> dict[str, bool]:
-        """Wände an der aktuellen Kachel: {'front': bool, 'left': bool, 'right': bool}."""
+    def read_walls(self) -> dict[str, bool | None]:
+        """Wände an der aktuellen Kachel: {'front': bool, 'left': bool, 'right': bool}. None = unbekannt (der Sensor dieser Seite gilt
+        als ausgefallen); der Explorer trägt dann nichts ein und misst die Kante mit einem anderen Sensor nach."""
 
     @abstractmethod
     def read_floor(self) -> TileType:

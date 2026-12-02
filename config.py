@@ -50,6 +50,14 @@ WALL_THRESHOLD_CM = 20.0    # Karte: in der Kachelmitte gemessener Abstand klein
 US_READINGS = 3             # so viele Messungen pro Sensor, wenn im Stand Wände gemessen werden (Median)
 US_BLIND_WARN = "Alle drei Ultraschallsensoren ohne Echo: Versorgung (3,3 V, GND) und Kabel prüfen"
 US_BLIND_STOP = 2           # so viele Wandmessungen hintereinander ganz ohne Echo (alle drei Sensoren) = stehen bleiben und warten, bis einer wieder antwortet
+# Einzelner Sensor ausgefallen (Kabel, Sensor defekt; „kein Echo“ hieße sonst „keine Wand“): seit seinem letzten Echo mindestens so viele
+# Fahrten (vorwärts/rückwärts), 90°-Drehungen und Messungen ohne Echo (ein funktionierender Sensor sieht dabei im Labyrinth fast immer eine Wand,
+# Reichweite US_MAX_DISTANCE_CM). Dann gilt seine Seite als unbekannt (keine Stimme für die Karte), der Explorer misst sie mit einem anderen Sensor nach.
+US_SILENT_MOVES = 2
+US_SILENT_TURNS = 1
+US_SILENT_MIN = 10
+US_BACK_TOL_CM = 5.0        # ausgefallener Sensor wieder da: 2 Echos hintereinander mit höchstens so viel Unterschied (Störimpulse kommen einzeln)
+US_MAP_MISSES = 2           # Explorer: so oft hintereinander „offen“ an einer sicheren Wand der Karte, während die anderen Sensoren zur Karte passen = Sensor ignorieren
 US_CALIBRATION_FILE = PROJECT_DIR / "data" / "ultrasonic.json"   # tools/calibrate_ultrasonic.py
 US_CALIBRATION_CM = (5.0, 10.0, 20.0, 40.0)  # Kalibrieren: Brett in diesen Abständen vor die Sensorfläche
 US_CALIBRATION_READINGS = 15                 # Kalibrieren: so viele Messungen je Abstand (Median)
