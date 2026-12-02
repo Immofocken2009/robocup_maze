@@ -3,8 +3,7 @@ import statistics
 import unittest
 
 import config
-from hardware.robot import RealRobot
-from tests.fakes import Body, FakeColor, FakeMotors, FakeUltrasonic
+from tests.fakes import Body, FakeColor, FakeMotors, FakeUltrasonic, robot_for
 
 
 class FixedUltrasonic(FakeUltrasonic):
@@ -35,7 +34,7 @@ class TileSizeTest(unittest.TestCase):
         self.addCleanup(config.apply_tile_size, config.DEFAULT_TILE_SIZE_CM)
         body = Body(wall_cm=None)
         self.us = FixedUltrasonic(body)
-        self.robot = RealRobot(FakeMotors(body), self.us, FakeColor(body))
+        self.robot = robot_for(FakeMotors(body), self.us, FakeColor(body))
         self.seen = []
         self.robot.trace = lambda what, **v: self.seen.append((what, v))
 
@@ -100,7 +99,7 @@ class TileSizeTest(unittest.TestCase):
         self.measure(*sides_for(28.0))
         self.assertAlmostEqual(config.TILE_SIZE_CM, 28.0, places=1)
         body = Body(wall_cm=None)
-        RealRobot(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))        # neuer Roboter beginnt wieder bei 30
+        robot_for(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))        # neuer Roboter beginnt wieder bei 30
         self.assertEqual(config.TILE_SIZE_CM, 30.0)
 
     def test_switched_off(self):

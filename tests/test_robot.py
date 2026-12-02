@@ -8,25 +8,25 @@ import json
 import math
 import tempfile
 import threading
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import config
 from hardware.color_sensor import classify
-from hardware.robot import (HeadingEstimate, LackOfProgress, RealRobot, RunStopped, arrival_fix, arrival_target,
+from hardware.robot import (HeadingEstimate, LackOfProgress, RunStopped, arrival_fix, arrival_target,
                             stop_distance, stop_median)
 from navigation.maze_map import TileType
 from navigation.robot_interface import MoveStatus
 from tools.test_motors import angle_from_offset, new_trim
-from tests.fakes import SPEEDUP, TILE, FACE, Body, FakeMotors, FakeUltrasonic, FakeColor, make_robot, BlindUltrasonic
+from tests.fakes import (SPEEDUP, TILE, FACE, Body, FakeMotors, FakeUltrasonic, FakeColor, make_robot, BlindUltrasonic,
+                         robot_for)
 
 
 class SensorsBlindTest(unittest.TestCase):
     def make(self, ultrasonic=BlindUltrasonic):
         body = Body(wall_cm=None)
-        return RealRobot(FakeMotors(body), ultrasonic(body), FakeColor(body))
+        return robot_for(FakeMotors(body), ultrasonic(body), FakeColor(body))
 
     def test_waits_after_repeated_blind_measurements_until_echo(self):
         """Seit 2026-12-02: kein Abbruch des Laufs mehr, er steht und misst neu, bis ein Sensor wieder antwortet."""
@@ -57,7 +57,7 @@ class SensorsBlindTest(unittest.TestCase):
         robot = self.make()
         robot.start_clock()
         robot.read_walls()
-        threading.Timer(0.3, robot.interrupt, ("stop",)).start()
+        robot.clock.at(0.3, lambda: robot.interrupt("stop"))
         with self.assertRaises(RunStopped):
             robot.read_walls()
 
@@ -132,7 +132,7 @@ class HardwareWaitTest(unittest.TestCase):
             return None if 15 <= calls["n"] < 15 + gone else real()
 
         motors.positions = positions
-        robot = RealRobot(motors, FakeUltrasonic(body), FakeColor(body))
+        robot = robot_for(motors, FakeUltrasonic(body), FakeColor(body))
         seen = []
         robot.trace = lambda what, **v: seen.append(what)
         result = robot.forward(set())
@@ -145,8 +145,8 @@ class HardwareWaitTest(unittest.TestCase):
         body = Body(wall_cm=None)
         motors = FakeMotors(body)
         motors.positions = lambda: None
-        robot = RealRobot(motors, FakeUltrasonic(body), FakeColor(body))
-        threading.Timer(0.3, robot.interrupt, ("stop",)).start()
+        robot = robot_for(motors, FakeUltrasonic(body), FakeColor(body))
+        robot.clock.at(0.3, lambda: robot.interrupt("stop"))
         with self.assertRaises(RunStopped):
             robot.forward(set())
 
@@ -166,7 +166,7 @@ class ProgramTest(unittest.TestCase):
         self.addCleanup(loop.close)
         program = main.RobotProgram(loop)
         body = Body(wall_cm=None)
-        program.robot = RealRobot(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))
+        program.robot = robot_for(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))
         program.robot.motors.battery = lambda: 11.5
         program.robot.motors.power = lambda: (0, 0)
         program.robot.us.warning = program.robot.color.warning = None
@@ -315,7 +315,7 @@ class SettingsTest(unittest.IsolatedAsyncioTestCase):
         default_kd = config.STEER_KD
         config.write_settings({"STEER_KP": 2.0, "STEER_KD": 50.0}, self.file)
         body = Body(wall_cm=None)
-        robot = RealRobot(FakeMotors(body), FakeUltrasonic(body), FakeColor(body), settings_file=self.file)
+        robot = robot_for(FakeMotors(body), FakeUltrasonic(body), FakeColor(body), settings_file=self.file)
         robot.forward(set())
         self.assertEqual((config.STEER_KP, config.STEER_KD), (2.0, 50.0))
         config.write_settings({"STEER_KP": 3.0}, self.file)         # KD nicht mehr gesetzt = Standard
@@ -411,9 +411,9 @@ class LightAndSpeedTest(unittest.TestCase):
             body = Body(wall_cm=None)
             robot = make_robot(body)
             robot.speed_factor = factor
-            t0 = time.monotonic()
+            t0 = robot.clock.monotonic()
             robot.forward(set())
-            times[factor] = time.monotonic() - t0
+            times[factor] = robot.clock.monotonic() - t0
             self.assertAlmostEqual(body.x, TILE, delta=2.0)
         self.assertLess(times[1.3], times[1.0])
 
@@ -601,7 +601,7 @@ class StopMedianTest(unittest.TestCase):
     def drive_with_spike(self, back=False):
         body = Body(wall_cm=FACE + 2 * TILE)
         us = FrontSpikeUltrasonic(body, 23.0)
-        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
         seen = []
         robot.trace = lambda what, **v: seen.append((what, v))
         result = robot.forward(set())
@@ -644,7 +644,7 @@ class FarEchoTest(unittest.TestCase):
     def drive(self):
         body = Body(wall_cm=FACE + TILE)                    # Wand genau eine Kachel voraus: richtig ist Halt bei 30 cm
         us = FarEchoUltrasonic(body, 8.0, 77.0)
-        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
         with mock.patch.object(config, "ARRIVE_FIX_MAX_CM", 0.0):
             result = robot.forward(set())
         return body, result
@@ -830,7 +830,7 @@ class StillTimeTest(unittest.TestCase):
     def make(self, wall_cm):
         body = Body(wall_cm=wall_cm)
         us = self.Counting(body)
-        robot = RealRobot(FakeMotors(body), us, FakeColor(body))
+        robot = robot_for(FakeMotors(body), us, FakeColor(body))
         robot.trace = lambda what, **v: self.seen.append((what, v))
         self.seen = []
         return body, us, robot
@@ -917,7 +917,7 @@ class SlipMotors(FakeMotors):
         super().set_dps(left, right)
 
     def _advance(self):
-        now = time.monotonic()
+        now = self.body.clock.monotonic()
         dt = (now - self.t) * SPEEDUP
         self.t = now
         step = [d * dt for d in self.dps]
@@ -948,7 +948,7 @@ class OpenSidesUltrasonic(FakeUltrasonic):
 class EncoderFilterTest(unittest.TestCase):
     def drive_with_glitch(self, ultrasonic=FakeUltrasonic, at_call=30):
         body = Body(wall_cm=FACE + TILE)
-        robot = RealRobot(GlitchMotors(body, at_call=at_call), ultrasonic(body), FakeColor(body))
+        robot = robot_for(GlitchMotors(body, at_call=at_call), ultrasonic(body), FakeColor(body))
         seen = []
         robot.trace = lambda what, **v: seen.append((what, v))
         return body, robot.forward(set()), seen
@@ -1020,7 +1020,7 @@ class RetreatLadderTest(unittest.TestCase):
 
     def make(self, cap, release_on_back=False, wall_cm=FACE + 2 * TILE, ultrasonic=NoReadyUltrasonic):
         body = Body(wall_cm=wall_cm)
-        robot = RealRobot(SlipMotors(body, cap, release_on_back), ultrasonic(body), FakeColor(body))
+        robot = robot_for(SlipMotors(body, cap, release_on_back), ultrasonic(body), FakeColor(body))
         seen, rotations, backs = [], [], []
         robot.trace = lambda what, **v: seen.append((what, v))
         rotate, drive = robot._rotate, robot.drive_cm

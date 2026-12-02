@@ -7,8 +7,8 @@ from unittest import mock
 import config
 import hardware.gyro as gyro_mod
 from hardware.gyro import GAP, Gyro, GyroIntegrator
-from hardware.robot import RealRobot, Steering
-from tests.fakes import Body, FakeColor, FakeGyro, FakeMotors, FakeUltrasonic, C
+from hardware.robot import Steering
+from tests.fakes import Body, FakeColor, FakeGyro, FakeMotors, FakeUltrasonic, C, robot_for
 
 HZ = 200
 
@@ -302,7 +302,7 @@ def make_robot(gyro_kw=None, start_angle=0.0):
     motors = FakeMotors(body)
     gyro = FakeGyro(motors, **(gyro_kw or {}))
     gyro.angle = start_angle
-    robot = RealRobot(motors, FakeUltrasonic(body), FakeColor(body), gyro=gyro)
+    robot = robot_for(motors, FakeUltrasonic(body), FakeColor(body), gyro=gyro)
     robot.start_clock()
     robot._gyro_tick()                                  # erster Winkel (wie nach _check am Anfang einer Aktion)
     return robot, gyro
@@ -394,7 +394,7 @@ class RobotGyroTest(unittest.TestCase):
     def test_no_gyro_value_at_start_uses_encoder(self):
         body = Body(wall_cm=None)
         motors = FakeMotors(body)
-        robot = RealRobot(motors, FakeUltrasonic(body), FakeColor(body), gyro=FakeGyro(motors, fail_at=0.0))
+        robot = robot_for(motors, FakeUltrasonic(body), FakeColor(body), gyro=FakeGyro(motors, fail_at=0.0))
         robot.start_clock()
         robot._rotate(90, snap=True)                    # yaw None: wie ohne Gyro
         self.assertIsNone(robot.heading_ref)

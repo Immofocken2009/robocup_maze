@@ -1,7 +1,5 @@
 """Nachgebaute Hardware für die Tests des Fahrcodes (Motoren, Ultraschall, Farbsensor, BrickPi3) und
 kleine gemeinsame Hilfen. Kein Testmodul; die Tests importieren von hier (`from tests.fakes import ...`)."""
-import time
-
 import config
 from hardware.gyro import GAP
 from hardware.robot import RealRobot, Steering
@@ -12,14 +10,38 @@ TILE = config.TILE_SIZE_CM
 FACE = (TILE - config.WALL_THICKNESS_CM) / 2   # Wandfläche von der Kachelmitte
 
 
+class SimClock:
+    """Uhr für die Tests (statt der echten Zeit): steht, bis der Fahrcode sleep() aufruft, und springt dann, ohne zu warten. So laufen
+    die Tests des Fahrcodes ohne echtes Warten und immer gleich (Rechenzeit zählt nicht als Fahrzeit).
+    at(dt, fn): fn aufrufen, sobald die Uhr dt Sekunden weiter ist (z.B. einen Taster drücken, statt threading.Timer in echter Zeit)."""
+
+    def __init__(self, t: float = 1000.0):
+        self.t = t
+        self._events: list[tuple[float, object]] = []
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def sleep(self, seconds: float):
+        self.t += max(0.0, seconds)
+        for event in [e for e in self._events if e[0] <= self.t]:
+            self._events.remove(event)
+            event[1]()
+
+    def at(self, dt: float, fn):
+        self._events.append((self.t + dt, fn))
+
+
 class Body:
-    """Gerade Strecke mit einer Wand vorne (Abstand ihrer Fläche von der Mitte der Startkachel)."""
+    """Gerade Strecke mit einer Wand vorne (Abstand ihrer Fläche von der Mitte der Startkachel). Trägt die Uhr, die Motoren-Nachbau
+    und Roboter gemeinsam benutzen."""
 
     def __init__(self, wall_cm: float | None, floors: list[TileType] | None = None):
         self.wall_cm = wall_cm
         self.floors = floors or [TileType.NORMAL] * 10
         self.x = 0.0
         self.furthest = 0.0
+        self.clock = SimClock()
 
     def max_x(self) -> float:
         """Weiter kommt der Roboter nicht (Vorderkante an der Wand)."""
@@ -31,10 +53,10 @@ class FakeMotors:
         self.body = body
         self.pos = [0.0, 0.0]
         self.dps = [0.0, 0.0]
-        self.t = time.monotonic()
+        self.t = body.clock.monotonic()
 
     def _advance(self):
-        now = time.monotonic()
+        now = self.body.clock.monotonic()
         dt = (now - self.t) * SPEEDUP
         self.t = now
         step = [d * dt for d in self.dps]
@@ -112,7 +134,12 @@ class FakeColor:
 
 
 def make_robot(body: Body) -> RealRobot:
-    return RealRobot(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))
+    return robot_for(FakeMotors(body), FakeUltrasonic(body), FakeColor(body))
+
+
+def robot_for(motors: FakeMotors, us, color, **kwargs) -> RealRobot:
+    """RealRobot mit der Uhr des Motoren-Nachbaus (SimClock seines Body)."""
+    return RealRobot(motors, us, color, clock=motors.body.clock, **kwargs)
 
 
 class BlindUltrasonic(FakeUltrasonic):
