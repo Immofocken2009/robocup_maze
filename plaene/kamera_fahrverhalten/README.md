@@ -46,8 +46,8 @@ Session mit Kamerazugriff ausprobiert werden sollen. Die Pläne und Anleitungen 
 | AP0 | Montage, Zeitbezug, Belichtung, Nullpegel (E0–E4) | B | offen | – |
 | AP1 | **Struktur-Inventur E1** (Entscheidung Plan oder Rückfall) | B | offen | AP0 (E0/E3 hilfreich) |
 | AP2 | Eichung Fahrt/Drehung (E5/E6) und Messvertrag M1–M5 | B | offen | AP1 positiv |
-| AP3 | Prüfer/Reaktionen/`SimCamera`/Fehlerinjektion in der Simulation | A | offen, **kann sofort beginnen** (nach D1/D5) | – (Zahlen aus AP2 später einsetzen) |
-| AP4 | `Vision.poll`, Aufzeichnung, Replay, Schalter, Spur (S1) | A | offen | D5 |
+| AP3 | Prüfer/Reaktionen/`SimCamera`/Fehlerinjektion in der Simulation | A | **teilweise (2026-12-03):** Prüfer `hardware/motion_judge.py`, `SimCamera` + Fehlerinjektion (`stuck`, `snag_on_turn`, `slip_back`, `blind`) gebaut und getestet; **offen:** Reaktionsleiter, Simulationsläufe (0 Fehlalarme, Fehlerfälle gelöst, Bitgleichheit bei `CAM_ASSIST` 0) | – (Zahlen aus AP2 später einsetzen) |
+| AP4 | `Vision.poll`, Aufzeichnung, Replay, Schalter, Spur (S1) | A | **teilweise:** `vision/egomotion.py` (`probe`) und `vision/health.py` gebaut; **offen:** Probe im Kamera-Kindprozess, `Vision.poll`, Einbau in `RealRobot`, `CAM_ASSIST` in `config.py`, Replay, Spur `bewegung_urteil` | D5 (angenommen) |
 | AP5 | Fehlerbilder provozieren (E7–E13, E-A) und Schwellen bestimmen | B | offen | AP2, `tools/cam_experiment.py` |
 | AP6 | Stufe S1 am Roboter prüfen (E18, 5 Läufe) | B + A | offen | AP4, AP5 |
 | AP7 | S2/S3 (Rückzug früher, neue Rückzugsarten) | A, B | offen | AP6 + Freigabe |
@@ -63,6 +63,21 @@ Session mit Kamerazugriff ausprobiert werden sollen. Die Pläne und Anleitungen 
 | D4 | **Beschleunigungssensor** des MPU-6050 zusätzlich auslesen? | ja zum Vergleich (E-A); kleiner Treiberzusatz, löst F1–F4/F9 ohne Bildstruktur |
 | D5 | Dateistruktur für den Einbau (`vision/egomotion.py`, `vision/health.py`, `hardware/motion_judge.py`, Tests, `SimCamera`) | wie in 04 §4.2 vorgeschlagen |
 | D6 | Zusatzbeleuchtung (H3) und Bodenflusssensor (H5) | beides nur nach Klärung (Regel Identification Light; Datenblatt/Betriebshöhe) und nach E1 |
+
+## Stand der Umsetzung (2026-12-03, Commit 481dc20)
+
+**Fertig (Session A, ohne Kamera, mit Tests):**
+* `vision/egomotion.py` (Eigenbewegung, `probe()`), `vision/health.py` (V2, vier Zustände), `tests/test_vision_ego.py` (18 Tests)
+* `hardware/motion_judge.py` (Prüfer, wirft nie, ohne Uhr), `tests/test_motion_judge.py` (31 Tests)
+* `SimCamera` und Fehlerinjektion in `simulation/sim_hardware.py`, `tests/test_sim_camera.py` (17 Tests, ohne Injektion bitgleich)
+* `tools/cam_experiment.py` + `tools/cam_scenarios/` + `tests/test_cam_experiment.py` (16 Tests, nie am Roboter gelaufen)
+* Annahme: Dateistruktur D5 wie in 04 §4.2 vorgeschlagen (Projektinhaber hat die Umsetzung beauftragt, Zustimmung zur Struktur nicht ausdrücklich bestätigt).
+
+**Noch zu tun (Session A):** Einbindung in den Fahrcode (`Vision.poll`, `RealRobot`, `config.CAM_ASSIST` = 0, Spuren, `tools/replay_run.py`), Reaktionsleiter (S2/S3), Simulationsläufe nach 04 §4.6, `analyse_lauf.py` am Ende von `cam_experiment`, Doku in `CLAUDE.md`/`docs/projekt/` (Struktur, Testzahl), Gesamtsuite und `pyflakes` (auf dem Pi bisher nicht installiert, die Agenten haben nur `py_compile` benutzt) **noch nicht gelaufen**.
+
+**Noch zu tun (Session B, Roboter nötig):** alle Experimente E0–E18 und E-A, Messvertrag M1–M13; die Platzhalterwerte in `SimCamera` (Latenz 0,05 s, Rauschen, 10 % „kein Gefüge“) sind Annahmen.
+
+**Beim Projektinhaber:** D1–D6 offen (D5 siehe oben).
 
 ## Rückfallplan
 

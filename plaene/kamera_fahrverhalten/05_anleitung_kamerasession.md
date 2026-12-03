@@ -1,6 +1,6 @@
 # 5. Anleitung für die Session mit Kamerazugriff (Session B)
 
-Stand 2026-12-02. **Wer das liest:** eine Claude-Session, die **am echten Roboter** arbeitet (Kamera, Sensoren, Motoren erreichbar). Das Denken ist gemacht: Fragen, Verfahren, Schwellen und
+Stand 2026-12-03 (Werkzeug `tools/cam_experiment.py` ist gebaut, §5.3 daher „vorhanden“, `--list` zeigt die Szenarien). **Wer das liest:** eine Claude-Session, die **am echten Roboter** arbeitet (Kamera, Sensoren, Motoren erreichbar). Das Denken ist gemacht: Fragen, Verfahren, Schwellen und
 Abnahmekriterien stehen in 01–04. Deine Aufgabe ist **messen, eichen, beschriften, auswerten und berichten**, damit die Session ohne Kamera (A) Prüfer und Simulation mit echten Zahlen füttern kann.
 Du entscheidest nichts, was dem Projektinhaber gehört (Struktur, Algorithmus, Bibliothek, Hardware: `CLAUDE.md` Regel 3/4); du schreibst Optionen mit Zahlen dazu.
 
