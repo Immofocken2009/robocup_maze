@@ -5,6 +5,7 @@ SimBody          - der Roboter im Labyrinth: Position (cm), Blickrichtung, zwei 
 SimClock         - Sim-Zeit: sleep() rechnet die Physik weiter und bremst auf das eingestellte Tempo
 SimMotors, SimUltrasonic, SimColorSensor - dieselben Methoden wie hardware/motors.py, ultrasonic.py,
                    color_sensor.py
+SimCamera        - Kamera vorne ohne Bilder: Bewegungsproben aus den wahren Bewegungen (Fehlerinjektion im SimBody: stuck, snag_on_turn, slip_back, blind)
 SimHardware      - alles zusammen für ein Labyrinth
 SimDrivingRobot  - der echte RealRobot, der vor jeder Aktion auf Start / Pause / Schritt wartet
 
@@ -56,6 +57,14 @@ CORNER_SOFT_CM = 0.03       # Drehen auf der Stelle: so tief muss eine Ecke in d
                             # (er dreht dann nicht mehr). Keine Messung: so abgestimmt, dass er in der Sackgasse bei 2,7 cm
                             # Versatz und 4 cm Abstand vorne wie am echten Roboter hängen bleibt, bei 1,5 cm nicht.
 TURN_SKID = 0.04            # Drehungen streuen bis ±4 % um den eingemessenen Wert
+# Kamera vorne (SimCamera): Platzhalterwerte, später aus dem Messvertrag M1-M5 (plaene/kamera_fahrverhalten/04_fusion_und_reaktion.md 4.8)
+CAM_FPS = 15                    # Proben je Sekunde Sim-Zeit
+CAM_PX_PER_DEG = 5.48           # Bildverschiebung je Grad Drehung, 320 px Breite (01_ausgangslage 1.2)
+CAM_AHEAD_CM, CAM_RIGHT_CM = 8.25, 4.75     # Lage der Kamera zur Drehmitte (vor / rechts), 01_ausgangslage 1.4
+CAM_LATENCY_S = 0.05            # Platzhalter M5: Aufnahme -> poll
+CAM_DX_NOISE, CAM_DY_NOISE, CAM_ZOOM_NOISE = 3.0, 3.0, 0.01     # Platzhalter M2: Rauschen (Standardabweichung, px/s bzw. 1/s), nur mit noise
+CAM_NO_TEXTURE = 0.10           # Platzhalter M1: Anteil Proben ohne Gefüge (dx, dy, zoom = None), nur mit noise
+CAM_MIN_WALL_CM = 2.0           # kleinster Wandabstand für die Rechnung
 TILE_COLORS = {tile: name for name, tile in COLOR_TO_TILE.items()}
 RAW = {"white": (900, 850, 700, 2500), "black": (60, 60, 50, 170), "blue": (150, 300, 600, 1000),
        "silver": (1300, 1250, 1050, 3700), "red": (900, 250, 200, 1300)}   # Rohwerte, zugleich Kalibrierung
@@ -140,6 +149,15 @@ class SimBody:
         self._slip = [0.0, 0.0]
         self._turn_err = 0.0
         self.rng = random.Random()
+        # Fehlerinjektion (Standard aus, dann ist die Physik bitgleich wie ohne): stuck / snag_on_turn / slip_back / blind
+        self.observers: list[Callable[[], None]] = []   # werden nach jedem Physikschritt gerufen (SimCamera)
+        self._stuck: list[tuple[float, float]] = []
+        self._blind: list[tuple[float, float]] = []
+        self._snag_turn = 0             # n-te Drehung verhakt (0 = aus)
+        self._turns = 0                 # bisher begonnene Drehungen auf der Stelle
+        self._spin_dir = 0              # +1 im Uhrzeigersinn, -1 dagegen, 0 keine Drehung
+        self._snagged = False
+        self._slip_back = 0.0
         self.segments = _wall_segments(world)
         self.near = _near(world, self.segments)
         # Schiedsrichter
@@ -203,15 +221,48 @@ class SimBody:
 
     # --- Physik ----------------------------------------------------------------------
 
+    # --- Fehlerinjektion ---------------------------------------------------------------
+
+    def stuck(self, t0: float, t1: float):
+        """Von Sim-Zeit t0 bis t1: Ketten drehen, Roboter steht, Encoder zählen."""
+        self._stuck.append((t0, t1))
+
+    def snag_on_turn(self, n: int):
+        """Bei der n-ten Drehung auf der Stelle (1 = erste) dreht er um die hintere Ecke auf der Drehseite statt um die Mitte;
+        Encoder zählen wie bei einer Drehung um die Mitte, Gyro/Kamera sehen die tatsächliche Bewegung."""
+        self._snag_turn = n
+
+    def slip_back(self, p: float):
+        """Rückwärtsfahrt rutscht: legt nur den Anteil (1 - p) der Kettenstrecke zurück, Encoder zählen voll."""
+        self._slip_back = p
+
+    def blind(self, t0: float, t1: float):
+        """Von Sim-Zeit t0 bis t1 liefert die Kamera health != "ok"."""
+        self._blind.append((t0, t1))
+
+    def is_blind(self) -> bool:
+        return any(a <= self.time < b for a, b in self._blind)
+
     def step(self, dt: float):
+        self._step(dt)
+        for cb in self.observers:
+            cb()
+
+    def _step(self, dt: float):
         self.time += dt
         while self.pending and self.pending[0][0] <= self.time + 1e-9:
             _, self.command, self.floating = self.pending.pop(0)
+        if self._snag_turn:
+            self._track_spin()
         for i in (0, 1):
             tau = MOTOR_TAU_S if self.command[i] else (MOTOR_TAU_FLOAT_TURN_S if self.speed[0] * self.speed[1] < 0 else MOTOR_TAU_FLOAT_S)
             self.speed[i] += (self.command[i] - self.speed[i]) * min(1.0, dt / tau)
         if abs(self.speed[0]) < 1e-3 and abs(self.speed[1]) < 1e-3:
             self.speed = [0.0, 0.0]
+            return
+        if self._stuck and any(a <= self.time < b for a, b in self._stuck):
+            for i in (0, 1):
+                self.encoder[i] += self.speed[i] * dt
             return
         if self.slip_on:
             self._slip = [min(SLIP_MAX, max(0.0, s + self.rng.gauss(0, 0.002))) for s in self._slip]
@@ -232,14 +283,42 @@ class SimBody:
         v = (ground[0] + ground[1]) / 2
         if self.slip_on:
             v *= 1 - DRIVE_SLIP
+        if self._slip_back and v < 0 and self.speed[0] < 0 and self.speed[1] < 0:
+            v *= 1 - self._slip_back
         heading = self.heading + math.degrees(turn * dt)
         mid = math.radians((self.heading + heading) / 2)
-        if self._move(v * dt * math.sin(mid), v * dt * math.cos(mid), heading):
+        dx, dy = v * dt * math.sin(mid), v * dt * math.cos(mid)
+        if self._snag_turn:
+            dx, dy = self._snag_shift(dx, dy, heading)
+        if self._move(dx, dy, heading):
             for i in (0, 1):
                 self.encoder[i] += self.speed[i] * dt
         else:
             self.speed = [0.0, 0.0]
         self._referee()
+
+    def _track_spin(self):
+        """Zählt die Drehungen auf der Stelle (Befehle gegensinnig) für snag_on_turn."""
+        direction = (1 if self.command[0] > 0 else -1) if self.command[0] * self.command[1] < 0 else 0
+        if direction != self._spin_dir:
+            self._spin_dir = direction
+            if direction:
+                self._turns += 1
+            self._snagged = bool(direction) and self._turns == self._snag_turn
+
+    def _snag_shift(self, dx: float, dy: float, heading: float) -> tuple[float, float]:
+        """Fehlerinjektion snag_on_turn: bei der n-ten Drehung auf der Stelle verschiebt sich die Mitte, als drehe er um die hintere Ecke
+        auf der Drehseite (nicht um die Mitte)."""
+        if not self._snagged:
+            return dx, dy
+        direction = self._spin_dir
+        # Ecke im Labyrinth (vor der Drehung), dann die Mitte um sie drehen
+        cx, cy = self.point(direction * WIDTH / 2, -LENGTH / 2)
+        a = math.radians(heading - self.heading)        # im Uhrzeigersinn
+        ox, oy = self.x - cx, self.y - cy
+        nx = ox * math.cos(a) + oy * math.sin(a)
+        ny = -ox * math.sin(a) + oy * math.cos(a)
+        return dx + nx - ox, dy + ny - oy
 
     def _track_blocked(self, track: int, direction: int) -> bool:
         """Stößt die Kette (links = 0, rechts = 1) vorne bzw. hinten an eine Wand?"""
@@ -510,6 +589,82 @@ class SimGyro:
         pass
 
 
+class SimCamera:
+    """Kamera vorne ohne Bilder: liefert je 1/CAM_FPS s Sim-Zeit eine Probe aus den wahren Bewegungen des SimBody
+    {ct, dx, dy, zoom, peak, energy, n, health} (dx, dy in px/s auf 320 px Breite, zoom in 1/s).
+
+    dx = -CAM_PX_PER_DEG * Gierrate (°/s im Uhrzeigersinn) - f * Querbewegung der Kamera / Wandabstand (Parallaxe, Kamera nicht auf der Drehachse),
+    zoom = Vorwärtsbewegung der Kamera / Wandabstand (Abstand aus dem Ultraschallmodell vorne), dy = 0.
+    Keine Wand vorne (oder blind): dx, dy, zoom = None, energy/peak klein. Mit `noise`: Rauschen und Anteil "kein Gefüge".
+    Zufall nur über `rng` (wie SimUltrasonic.rng setzbar). Die Proben entstehen in den Physikschritten des SimBody (Beobachter),
+    poll() gibt sie nach `latency` Sim-Sekunden frei, jede genau einmal (die älteste noch nicht gelieferte je Aufruf)."""
+
+    def __init__(self, body: SimBody, noise: bool = False, latency: float = CAM_LATENCY_S, dx_noise: float = CAM_DX_NOISE,
+                 dy_noise: float = CAM_DY_NOISE, zoom_noise: float = CAM_ZOOM_NOISE, no_texture: float = CAM_NO_TEXTURE):
+        self.body = body
+        self.noise = noise
+        self.latency = latency
+        self.dx_noise, self.dy_noise, self.zoom_noise, self.no_texture = dx_noise, dy_noise, zoom_noise, no_texture
+        self.rng = random.Random()
+        self.samples: list[dict] = []           # alle Proben seit dem Anlegen (für Tests und Auswertung)
+        self._next = 0                          # Index der nächsten, noch nicht gelieferten Probe
+        self._last_t = body.time
+        self._last_pose = (body.x, body.y, body.heading)
+        self._due = body.time + 1.0 / CAM_FPS
+        body.observers.append(self._observe)
+
+    def _observe(self):
+        b = self.body
+        if b.time < self._due - 1e-9:
+            return
+        x0, y0, h0 = self._last_pose
+        dt = b.time - self._last_t
+        self.samples.append(self._sample(dt, b.x - x0, b.y - y0, h0, b.heading))
+        self._last_t, self._last_pose = b.time, (b.x, b.y, b.heading)
+        self._due += 1.0 / CAM_FPS
+        if self._due < b.time:                  # Beobachter lange nicht gerufen (Körper am Stück gesetzt): nicht aufholen
+            self._due = b.time + 1.0 / CAM_FPS
+
+    def _sample(self, dt: float, dx_cm: float, dy_cm: float, h0: float, h1: float) -> dict:
+        b = self.body
+        sample = {"ct": b.time, "dx": None, "dy": None, "zoom": None, "peak": 0.0, "energy": 0.0, "n": 0, "health": "ok"}
+        if b.is_blind():
+            sample["health"] = "blind"
+            return sample
+        z = b.distance("front")
+        if not z < config.US_MAX_DISTANCE_CM:
+            sample.update(peak=0.01, energy=0.05)       # keine Wand vorne: nichts, woraus sich eine Ausdehnung messen ließe
+            return sample
+        if self.noise and self.rng.random() < self.no_texture:
+            sample.update(peak=0.03, energy=0.4)        # kein Gefüge
+            return sample
+        z = max(z, CAM_MIN_WALL_CM)
+        yaw = (h1 - h0) / dt                            # °/s im Uhrzeigersinn
+        w = math.radians(yaw)
+        mid = math.radians((h0 + h1) / 2)
+        v_fwd = (dx_cm * math.sin(mid) + dy_cm * math.cos(mid)) / dt
+        v_right = (dx_cm * math.cos(mid) - dy_cm * math.sin(mid)) / dt
+        cam_fwd = v_fwd - w * CAM_RIGHT_CM              # Kamera bewegt sich beim Drehen mit
+        cam_right = v_right + w * CAM_AHEAD_CM
+        focal = CAM_PX_PER_DEG * 180.0 / math.pi        # Brennweite in px
+        dx = -CAM_PX_PER_DEG * yaw - focal * cam_right / z
+        dy = 0.0
+        zoom = cam_fwd / z
+        if self.noise:
+            dx += self.rng.gauss(0, self.dx_noise)
+            dy += self.rng.gauss(0, self.dy_noise)
+            zoom += self.rng.gauss(0, self.zoom_noise)
+        sample.update(dx=dx, dy=dy, zoom=zoom, peak=0.2, energy=2.0, n=400)
+        return sample
+
+    def poll(self) -> dict | None:
+        """Die älteste noch nicht gelieferte Probe, sobald ihre Latenz vorbei ist; sonst None."""
+        if self._next < len(self.samples) and self.samples[self._next]["ct"] + self.latency <= self.body.time + 1e-9:
+            self._next += 1
+            return self.samples[self._next - 1]
+        return None
+
+
 class SimHardware:
     """Nachgebildete Hardware für ein Labyrinth."""
 
@@ -521,6 +676,7 @@ class SimHardware:
         self.ultrasonic = SimUltrasonic(self.body, self.clock)
         self.color = SimColorSensor(self.body, self.clock)
         self.gyro = SimGyro(self.body, self.clock)
+        self.camera: SimCamera | None = None       # mit enable_camera() angelegt (sonst kostet sie keine Rechenzeit)
         self.gyro_enabled = config.GYRO_ENABLED    # False: SimDrivingRobot fährt ohne Gyro (Vergleichsläufe)
         self.set_noise(noise)
         self.set_slip(slip)
@@ -528,6 +684,10 @@ class SimHardware:
     def set_noise(self, on: bool):
         self.ultrasonic.noise = on
         self.gyro.apply_noise(on)
+
+    def enable_camera(self, **kwargs) -> SimCamera:
+        self.camera = SimCamera(self.body, noise=self.ultrasonic.noise, **kwargs)
+        return self.camera
 
     def set_slip(self, on: bool):
         self.body.slip_on = on

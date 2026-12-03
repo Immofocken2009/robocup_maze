@@ -1,0 +1,13 @@
+{
+  "name": "e7a_festfahren_wand",
+  "description": "E7a: Roboter fährt ungeregelt gegen eine Querwand (Ketten rutschen), je 3 s, 10 Wiederholungen mit Zurücksetzen von Hand",
+  "steps": [
+    {"do": "prompt", "text": "Roboter ca. 30 cm vor eine Querwand stellen, gerade ausgerichtet"},
+    {"do": "wait", "s": 2},
+    {"do": "repeat", "times": 10, "steps": [
+      {"do": "raw", "dps": [120, 120], "s": 3, "label": "festgefahren: Wand, Tempo 0,5"},
+      {"do": "hand", "s": 6, "text": "Roboter wieder ca. 30 cm vor die Wand setzen", "label": "zurücksetzen"}
+    ]},
+    {"do": "wait", "s": 2}
+  ]
+}

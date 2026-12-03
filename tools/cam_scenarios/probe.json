@@ -1,0 +1,12 @@
+{
+  "name": "probe",
+  "description": "Kurzer Probelauf: 5 s Stand, 20 cm vor und zurück, 90 Grad rechts und links",
+  "steps": [
+    {"do": "wait", "s": 5},
+    {"do": "forward", "cm": 20},
+    {"do": "backward", "cm": 20},
+    {"do": "turn", "deg": 90},
+    {"do": "turn", "deg": -90},
+    {"do": "wait", "s": 2}
+  ]
+}

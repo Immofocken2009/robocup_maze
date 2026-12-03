@@ -1,0 +1,14 @@
+{
+  "name": "e5_fahrt_050",
+  "description": "E5: 5 Fahrten 100 cm vorwärts und zurück mit Tempo 0.5 (Gang/Wand/offene Fläche je einmal laufen lassen)",
+  "steps": [
+    {"do": "prompt", "text": "Roboter am Anfang der 100-cm-Strecke gerade ausrichten"},
+    {"do": "wait", "s": 3},
+    {"do": "repeat", "times": 5, "steps": [
+      {"do": "forward", "cm": 100, "speed": 0.5, "label": "vorwärts 100 cm Tempo 0.5"},
+      {"do": "wait", "s": 1.5},
+      {"do": "backward", "cm": 100, "speed": 0.5, "label": "rückwärts 100 cm Tempo 0.5"},
+      {"do": "wait", "s": 1.5}
+    ]}
+  ]
+}

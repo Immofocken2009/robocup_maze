@@ -1,0 +1,114 @@
+{
+ "name": "e9_drehen_nahe_wand",
+ "description": "E9: Drehung 90 Grad mit Zentrieren wie im Lauf bei 3,5 / 4,5 / 5,5 cm vor der Querwand, je 3 Wiederholungen in beide Richtungen (max_s 6 als Sicherung)",
+ "steps": [
+  {
+   "do": "prompt",
+   "text": "Roboter 3,5 cm vor die Querwand stellen (Kante des Ultraschalls zur Wand)"
+  },
+  {
+   "do": "repeat",
+   "times": 3,
+   "steps": [
+    {
+     "do": "turn",
+     "deg": 90,
+     "center": true,
+     "max_s": 6,
+     "label": "dreht rechts, Abstand 3,5 cm"
+    },
+    {
+     "do": "hand",
+     "s": 6,
+     "text": "Roboter wieder 3,5 cm vor die Wand stellen",
+     "label": "umsetzen"
+    },
+    {
+     "do": "turn",
+     "deg": -90,
+     "center": true,
+     "max_s": 6,
+     "label": "dreht links, Abstand 3,5 cm"
+    },
+    {
+     "do": "hand",
+     "s": 6,
+     "text": "Roboter wieder 3,5 cm vor die Wand stellen",
+     "label": "umsetzen"
+    }
+   ]
+  },
+  {
+   "do": "prompt",
+   "text": "Roboter 4,5 cm vor die Querwand stellen (Kante des Ultraschalls zur Wand)"
+  },
+  {
+   "do": "repeat",
+   "times": 3,
+   "steps": [
+    {
+     "do": "turn",
+     "deg": 90,
+     "center": true,
+     "max_s": 6,
+     "label": "dreht rechts, Abstand 4,5 cm"
+    },
+    {
+     "do": "hand",
+     "s": 6,
+     "text": "Roboter wieder 4,5 cm vor die Wand stellen",
+     "label": "umsetzen"
+    },
+    {
+     "do": "turn",
+     "deg": -90,
+     "center": true,
+     "max_s": 6,
+     "label": "dreht links, Abstand 4,5 cm"
+    },
+    {
+     "do": "hand",
+     "s": 6,
+     "text": "Roboter wieder 4,5 cm vor die Wand stellen",
+     "label": "umsetzen"
+    }
+   ]
+  },
+  {
+   "do": "prompt",
+   "text": "Roboter 5,5 cm vor die Querwand stellen (Kante des Ultraschalls zur Wand)"
+  },
+  {
+   "do": "repeat",
+   "times": 3,
+   "steps": [
+    {
+     "do": "turn",
+     "deg": 90,
+     "center": true,
+     "max_s": 6,
+     "label": "dreht rechts, Abstand 5,5 cm"
+    },
+    {
+     "do": "hand",
+     "s": 6,
+     "text": "Roboter wieder 5,5 cm vor die Wand stellen",
+     "label": "umsetzen"
+    },
+    {
+     "do": "turn",
+     "deg": -90,
+     "center": true,
+     "max_s": 6,
+     "label": "dreht links, Abstand 5,5 cm"
+    },
+    {
+     "do": "hand",
+     "s": 6,
+     "text": "Roboter wieder 5,5 cm vor die Wand stellen",
+     "label": "umsetzen"
+    }
+   ]
+  }
+ ]
+}

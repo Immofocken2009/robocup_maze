@@ -1,0 +1,14 @@
+{
+  "name": "e5_drehung_180",
+  "description": "E5: 5 Drehungen um 180 Grad auf der Stelle (rechts, dann zurück; bei 360 nur rechts), je Wandabstand vorne 10/20/30 cm neu aufstellen",
+  "steps": [
+    {"do": "prompt", "text": "Roboter im gewünschten Abstand zur Querwand aufstellen"},
+    {"do": "wait", "s": 3},
+    {"do": "repeat", "times": 5, "steps": [
+      {"do": "turn", "deg": 180, "label": "drehen rechts 180 Grad"},
+      {"do": "wait", "s": 1.5},
+      {"do": "turn", "deg": -180, "label": "drehen links 180 Grad"},
+      {"do": "wait", "s": 1.5}
+    ]}
+  ]
+}
