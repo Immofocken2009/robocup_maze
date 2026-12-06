@@ -28,6 +28,7 @@ Session mit Kamerazugriff ausprobiert werden sollen. Die Pläne und Anleitungen 
 | [03_verfahren.md](03_verfahren.md) | V1–V9 (Eigenbewegung, Selbstprüfung, Wandfuß, Kanten, Nähte, Boden, Hindernisse, Ruckeln, Lernen), Hardwareoptionen H1–H6, Alternativen A1–A3, Abnahmekriterien |
 | [04_fusion_und_reaktion.md](04_fusion_und_reaktion.md) | Datenfluss, Konsistenzprüfer, Reaktionsleiter, Einbau (Replay), Simulation, Stufenplan S0–S6, Messvertrag M1–M13, Risiken |
 | [05_anleitung_kamerasession.md](05_anleitung_kamerasession.md) | **Anleitung für die Session mit Kamera:** Regeln, Vorbereitung, Aufnahmemodus, Werkzeug `tools/cam_experiment.py`, Experimente E0–E18 und E-A, Auswertung, Bericht, Haiku-Vorlage, Fallstricke |
+| [06_annotation_und_modell.md](06_annotation_und_modell.md) | Kanten von Hand einzeichnen und kleines ML-Modell: Bestand an Bildern, Nutzen, Rechenzeit auf dem Pi, Regeln, Stufenplan (Analyse 2026-12-06, ohne echte Bilder gesehen zu haben) |
 | [prototypen/](prototypen/README.md) | getesteter Code: `geometry.py`, `egomotion.py`, `consistency.py`, `analyse_lauf.py`, Tests |
 | [ergebnisse/](ergebnisse/VORLAGE.md) | hier schreibt Session B ihre Berichte |
 
