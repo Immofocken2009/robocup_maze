@@ -67,7 +67,7 @@ def calibrate(sensor: ColorSensor, names: list[str]) -> dict:
                 r, g, b, c = average(readings[name])
                 print(f"  R {r}  G {g}  B {b}  C {c}")
                 if c >= 0.95 * 1024 * round(config.COLOR_INTEGRATION_MS / 2.4):
-                    print("  Achtung: Sensor fast übersteuert, COLOR_GAIN in config.py kleiner wählen")
+                    print("  Achtung: Sensor fast übersteuert, COLOR_GAIN in config/roboter.py kleiner wählen")
                 break
     return readings
 

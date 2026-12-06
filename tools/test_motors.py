@@ -38,7 +38,7 @@ def direction(motors: Motors):
         motors.float()
         forward = input(f"Ist die {name} Kette vorwärts gelaufen? (j/n) ").strip().lower().startswith("j")
         result[side] = config.MOTOR_DIRECTION[side] * (1 if forward else -1)
-    print(f"\nIn config.py eintragen:\nMOTOR_DIRECTION = {result}")
+    print(f"\nIn config/roboter.py eintragen:\nMOTOR_DIRECTION = {result}")
 
 
 def distance(robot: RealRobot):
@@ -46,7 +46,7 @@ def distance(robot: RealRobot):
     robot.drive_cm(DISTANCE_CM)
     measured = ask_number("Wie viele cm ist er wirklich gefahren? ")
     value = config.MOTOR_DEG_PER_CM * DISTANCE_CM / measured
-    print(f"\nIn config.py eintragen:\nMOTOR_DEG_PER_CM = {value:.2f}")
+    print(f"\nIn config/roboter.py eintragen:\nMOTOR_DEG_PER_CM = {value:.2f}")
 
 
 def turn(robot: RealRobot):
@@ -58,7 +58,7 @@ def turn(robot: RealRobot):
         time.sleep(0.3)
     measured = ask_number("Um wie viel Grad hat er sich insgesamt gedreht (genau eine Runde = 360)? ")
     value = config.MOTOR_DEG_PER_90 * 360 / measured
-    print(f"\nIn config.py eintragen:\nMOTOR_DEG_PER_90 = {value:.0f}")
+    print(f"\nIn config/roboter.py eintragen:\nMOTOR_DEG_PER_90 = {value:.0f}")
 
 
 def new_trim(trim: float, angle_deg: float, distance_cm: float = config.DRIFT_TEST_CM,
@@ -89,7 +89,7 @@ def drift(robot: RealRobot):
         angle = angle_from_offset(offset)
         print(f"  entspricht ca. {angle:.1f}°")
     value = new_trim(config.MOTOR_TRIM_RIGHT, angle)
-    print(f"\nIn config.py eintragen:\nMOTOR_TRIM_RIGHT = {value:.3f}")
+    print(f"\nIn config/roboter.py eintragen:\nMOTOR_TRIM_RIGHT = {value:.3f}")
     print("Danach den Lauf wiederholen, bis er gerade fährt (Winkel ca. 0).")
 
 

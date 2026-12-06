@@ -7,7 +7,7 @@ Starten (im Projektordner, ohne sudo, Roboterdienst vorher stoppen: sudo systemc
     python3 -m tools.test_gyro skala      # 3) Skalierung: genau volle Umdrehung(en) nach rechts
     python3 -m tools.test_gyro live       # Live-Anzeige über die echte Klasse hardware.gyro.Gyro
     python3 -m tools.test_gyro --live     # alle Schritte, danach die Live-Anzeige
-Die Ergebnisse werden NICHT in config.py geschrieben, sondern als Zeilen ausgegeben (GYRO_AXIS, GYRO_SIGN, GYRO_SCALE).
+Die Ergebnisse werden NICHT in config/roboter.py geschrieben, sondern als Zeilen ausgegeben (GYRO_AXIS, GYRO_SIGN, GYRO_SCALE).
 
 Zum Einmessen liest dieses Programm die Rohdaten aller drei Achsen selbst (hardware/gyro.py liefert nur die eine Achse
 aus dem FIFO). Abtastung per Polling im 5-ms-Takt, das genügt zum Einmessen.
@@ -187,7 +187,7 @@ def achse(mpu: RawMpu) -> tuple[str, int]:
     if max(abs(a) for a in angles) < 20:
         print("Warnung: weniger als 20° gemessen, das Ergebnis ist unsicher. Nochmal mit größerer Drehung.")
     print("Aufsummiert: " + "  ".join(f"{a}: {v:+.1f}°" for a, v in zip(AXES, angles)))
-    print(f"\nFür config.py:\n    GYRO_AXIS = \"{axis}\"\n    GYRO_SIGN = {sign}")
+    print(f"\nFür config/roboter.py:\n    GYRO_AXIS = \"{axis}\"\n    GYRO_SIGN = {sign}")
     return axis, sign
 
 
@@ -219,7 +219,7 @@ def skala(mpu: RawMpu, axis: str | None = None) -> float | None:
     print(f"Gemessen {measured:.1f}°, soll {turns * 360:.0f}°.")
     if abs(scale - 1) > 0.1:
         print("Hinweis: Abweichung über 10 %: Achse falsch, nicht genau eine Umdrehung, oder Bereich nicht ±500 °/s. Wiederholen.")
-    print(f"\nFür config.py:\n    GYRO_SCALE = {scale:.3f}")
+    print(f"\nFür config/roboter.py:\n    GYRO_SCALE = {scale:.3f}")
     return scale
 
 

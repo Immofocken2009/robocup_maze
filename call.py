@@ -6,7 +6,7 @@ Starten (im Projektordner, ohne sudo):
     python3 call.py --ultrasonicV     # vorderen
     python3 call.py --rgb             # Farbsensor: alle Farben einmessen (Weiß, Schwarz, Blau, Silber, Rot)
     python3 call.py --rgb silber rot  # nur diese Farben neu, die anderen bleiben
-    python3 call.py --gyro            # Gyro einmessen: Einbaulage, Achse und Vorzeichen, Skalierung (Ergebnis als Zeilen für config.py)
+    python3 call.py --gyro            # Gyro einmessen: Einbaulage, Achse und Vorzeichen, Skalierung (Ergebnis als Zeilen für config/roboter.py)
     python3 call.py --gyro achse      # nur ein Schritt: lage | achse | skala | live (Live-Anzeige)
 Mehrere Ultraschall-Seiten zusammen gehen auch, z.B. --ultrasonicL --ultrasonicR; was nicht neu eingemessen wird,
 bleibt. Das Kalibrieren selbst steckt in tools/calibrate_ultrasonic.py und tools/calibrate_color.py.
