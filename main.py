@@ -1,12 +1,8 @@
-"""Roboterprogramm für den Wettkampf.
+"""Hauptprogramm vom Roboter. Läuft per robocup-robot.service oder von Hand mit python3 main.py.
 
-Startet beim Booten (robocup-robot.service), von Hand im Projektordner:  python3 main.py
-
-K1 = Start, K2 = Stopp (zurück in den Zustand wie nach dem Booten),
-K3 = Lack of Progress (Roboter umsetzen, nochmal K3 = weiter).
-Schickt seinen Zustand live an die Webseite (config.ROBOT_LINK_URL). Läuft die Webseite nicht,
-fährt der Roboter trotzdem und verbindet sich später neu.
-Jeder Lauf wird nach logs/ aufgezeichnet (hardware/run_log.py), nachrechnen mit tools/replay_run.py.
+K1 Start, K2 Stopp (danach wie frisch gebootet), K3 Lack of Progress (umsetzen, nochmal K3 = weiter).
+Zustand geht live an die Webseite (config.ROBOT_LINK_URL), ohne Webseite fährt er trotzdem.
+Läufe landen in logs/ (hardware/run_log.py), nachrechnen mit tools/replay_run.py.
 """
 import asyncio
 import json
@@ -44,10 +40,9 @@ STATUS_TEXT = {
 
 def competition(robot: RealRobot, explorer: Explorer, wait_lop, on_status=lambda status: None,
                 calibrate: bool = True) -> bool:
-    """Ein Wettkampflauf bis zum Ende. True = mit K2 abgebrochen.
-    calibrate: die Kalibrierzeit (config.CALIBRATION_TIME_S) zählt von Anfang an von der Spielzeit ab.
-    wait_lop(): nach Lack of Progress auf 'lop' (K3, weiter) oder 'stop' (K2) warten.
-    Wird auch zum Nachrechnen einer Aufzeichnung benutzt (tools/replay_run.py)."""
+    """Ein Lauf bis zum Ende, True wenn mit K2 abgebrochen. Nimmt auch tools/replay_run.py.
+    calibrate: Kalibrierzeit (config.CALIBRATION_TIME_S) geht von der Spielzeit ab.
+    wait_lop(): wartet nach Lack of Progress auf 'lop' (K3) oder 'stop' (K2)."""
     robot.reset()
     robot.start_clock(config.CALIBRATION_TIME_S if calibrate else 0.0)
     on_status("running")
@@ -69,7 +64,7 @@ def competition(robot: RealRobot, explorer: Explorer, wait_lop, on_status=lambda
                 stopped = True
                 break
             robot.clear_interrupt()
-            robot.relocated()           # von Hand umgesetzt: Messwerte und Rückraum der alten Stelle gelten nicht mehr
+            robot.relocated()           # umgesetzt, alte Messwerte und Rückraum passen nicht mehr
             explorer.lack_of_progress()
             on_status("running")
             resume = True
@@ -85,7 +80,7 @@ def competition(robot: RealRobot, explorer: Explorer, wait_lop, on_status=lambda
             if errors > config.RUN_ERROR_RETRIES:
                 explorer.mode = "Fehler, siehe Aufzeichnung oder journalctl -u robocup-robot"
                 break
-            robot.recover()             # Karte bleibt, die jetzige Kachel wird neu gemessen, dann geht der Lauf weiter
+            robot.recover()             # Karte bleibt, aktuelle Kachel neu messen
             explorer.recover()
             resume = True
     robot.motors.float()
@@ -96,31 +91,31 @@ def competition(robot: RealRobot, explorer: Explorer, wait_lop, on_status=lambda
 class RobotProgram:
     def __init__(self, loop: asyncio.AbstractEventLoop):
         self.loop = loop
-        self.presses: queue.Queue[str] = queue.Queue()   # gedrückte Taster ('start', 'stop', 'lop')
+        self.presses: queue.Queue[str] = queue.Queue()   # Tastendrücke ('start', 'stop', 'lop')
         self.status = "start"
         self.error: str | None = None
         self.red_mode = config.RED_MODE
         self.robot: RealRobot | None = None
         self.explorer: Explorer | None = None
         self.buttons: Buttons | None = None
-        self.button_warning: str | None = None  # Taster nicht nutzbar (wird alle HARDWARE_RETRY_S neu versucht)
+        self.button_warning: str | None = None  # Taster gehen nicht, Retry alle HARDWARE_RETRY_S
         self._buttons_t = 0.0
-        self._parts: dict = {}                  # angelegte Hardware-Teile (Name -> Objekt), fehlende werden einzeln neu versucht
+        self._parts: dict = {}                  # Hardware-Teile (Name -> Objekt), fehlende werden neu versucht
         self.battery: float | None = None
         self._battery_t = 0.0
         self.motor_power: list = [None, None]
-        self.gyro_warning: str | None = None    # Gyro nicht gefunden (Roboter fährt ohne)
+        self.gyro_warning: str | None = None    # Gyro nicht gefunden, fährt ohne
         self.brick_warning: str | None = None   # BrickPi3 antwortet bei Akku/Leistung nicht (nur Anzeige)
         self._publish_t = 0.0
-        self.latest: str | None = None              # letzter Zustand (für neue Verbindungen)
+        self.latest: str | None = None              # letzter Zustand für neue Verbindungen
         self.ws: aiohttp.ClientWebSocketResponse | None = None
         self.closing = False
         self.fan = Fan()
-        self.camera: CameraFeed | None = None       # Kamera vorne (nur Anzeige)
-        self.viewers = 0                            # so viele Browser sehen zu (Meldung der Webseite)
-        self.rec = Recorder()       # zeichnet jeden Lauf auf (logs/)
+        self.camera: CameraFeed | None = None       # Kamera vorne, nur Anzeige
+        self.viewers = 0                            # Browser, die zusehen (meldet die Webseite)
+        self.rec = Recorder()       # Aufzeichnung (logs/)
 
-    # --- Taster (laufen im gpiozero-Thread) -------------------------------------
+    # --- Taster (gpiozero-Thread) -----------------------------------------------
 
     def on_button(self, function: str):
         if self.robot:
@@ -131,12 +126,12 @@ class RobotProgram:
         self.presses.put(function)
 
     def wait_for(self, *functions: str) -> str:
-        """Auf einen der Taster warten, solange die Sensoren für die Anzeige lesen."""
-        while not self.presses.empty():         # alte Tastendrücke verwerfen
+        """Auf Taster warten, Sensoren lesen dabei weiter für die Anzeige."""
+        while not self.presses.empty():         # alte Drücke weg
             self.presses.get_nowait()
         while True:
             if self.closing:
-                if "stop" in functions:         # Programm wird beendet: Lauf wie mit K2 abschließen (Aufzeichnung bekommt ihr Ende)
+                if "stop" in functions:         # Programm endet: wie K2, damit die Aufzeichnung abgeschlossen wird
                     return "stop"
                 time.sleep(config.IDLE_SENSOR_S)
                 continue
@@ -149,9 +144,9 @@ class RobotProgram:
             if self.button_warning and time.monotonic() - self._buttons_t >= config.HARDWARE_RETRY_S:
                 self._init_buttons()
             try:
-                with self.rec.paused():         # nur Anzeige, gehört nicht zum Lauf
+                with self.rec.paused():         # nur Anzeige, nicht im Lauf
                     self.robot.poll_sensors()
-            except Exception as exc:            # Sensor antwortet nicht: anzeigen und weiter warten, statt dass der Thread stirbt
+            except Exception as exc:            # Sensor hängt: anzeigen und weiterwarten, Thread soll nicht sterben
                 text = f"Sensoren im Stand: {type(exc).__name__}: {exc}"
                 if text != self.error:
                     log.error(text)
@@ -160,14 +155,14 @@ class RobotProgram:
                 self.error = None
             self.publish()
 
-    # --- Ablauf (Arbeits-Thread) ----------------------------------------------------
+    # --- Ablauf (Arbeits-Thread) ------------------------------------------------
 
     def worker(self):
         while not self._init_hardware():
             time.sleep(config.HARDWARE_RETRY_S)
         new_run = calibrate = False
         while not self.closing:
-            try:                            # ein unerwarteter Fehler darf den Arbeits-Thread nie beenden (sonst reagiert nichts mehr)
+            try:                            # Thread darf nie sterben, sonst reagiert nichts mehr
                 new_run, calibrate = self._cycle(new_run, calibrate)
             except Exception as exc:
                 log.exception("Arbeits-Thread")
@@ -176,7 +171,7 @@ class RobotProgram:
                 time.sleep(1.0)
 
     def _cycle(self, new_run: bool, calibrate: bool) -> tuple[bool, bool]:
-        """Auf K1 warten (außer es wurde schon gestartet), einen Lauf fahren, danach auf K1/K2 warten."""
+        """Auf K1 warten (falls nicht schon gestartet), Lauf fahren, dann auf K1/K2."""
         if not new_run:
             self.status = "start"
             self.explorer = None
@@ -187,7 +182,7 @@ class RobotProgram:
             if self.closing:
                 return False, False
             calibrate = self.double_press()
-        if self._run(calibrate):            # K2: zurück in den Zustand wie nach dem Booten
+        if self._run(calibrate):            # K2: zurück auf Start
             return False, False
         self.robot.set_action("steht")
         self.publish(force=True)
@@ -195,8 +190,7 @@ class RobotProgram:
         return new_run, new_run and self.double_press()
 
     def double_press(self) -> bool:
-        """Nach dem ersten K1: kommt innerhalb von START_DOUBLE_S ein zweites K1, zählen die 40 s Kalibrierzeit
-        mit (zweimal K1 = mit Kalibrieren, einmal = ohne). Der Start verzögert sich um das Zeitfenster."""
+        """Zweites K1 innerhalb START_DOUBLE_S = mit Kalibrierzeit (40 s), sonst ohne. Start wartet so lange."""
         deadline = time.monotonic() + config.START_DOUBLE_S
         while (left := deadline - time.monotonic()) > 0:
             try:
@@ -207,8 +201,8 @@ class RobotProgram:
         return False
 
     def _init_hardware(self) -> bool:
-        """Teile einzeln anlegen. Die Klassen werfen nur, wenn eine Bibliothek fehlt (fehlende oder wackelnde Hardware melden sie
-        selbst und richten sich später neu ein); dann bleiben die anderen Teile angelegt, nur das fehlende wird neu versucht."""
+        """Teile einzeln anlegen. Die Klassen werfen nur bei fehlender Bibliothek, kaputte Hardware melden sie selbst.
+        Bei Fehler bleiben die anderen Teile stehen, nur das fehlende wird neu versucht."""
         self.status = "error"
         missing = []
         for name, make in (("motors", Motors), ("us", Ultrasonic), ("color", ColorSensor)):
@@ -233,7 +227,7 @@ class RobotProgram:
         return True
 
     def _init_buttons(self):
-        """Taster anlegen; geht es nicht (z.B. Pin belegt), läuft alles andere weiter und wait_for versucht es wieder."""
+        """Taster anlegen. Klappt es nicht (z.B. Pin belegt), versucht wait_for es später nochmal."""
         self._buttons_t = time.monotonic()
         try:
             self.buttons = Buttons(self.on_button)
@@ -248,8 +242,7 @@ class RobotProgram:
         self.button_warning = None
 
     def _init_gyro(self) -> Gyro | None:
-        """Gyro anlegen. Fehlt nur der Sensor, richtet es sich später selbst ein; fehlt die Bibliothek, fährt der Roboter ohne
-        (Warnung auf der Webseite, K1 startet trotzdem)."""
+        """Gyro anlegen. Fehlt nur der Sensor, meldet er sich später selbst. Fehlt die Bibliothek, fährt er ohne (Warnung, K1 geht trotzdem)."""
         self.gyro_warning = None
         if not config.GYRO_ENABLED:
             return None
@@ -259,17 +252,17 @@ class RobotProgram:
             self.gyro_warning = f"{config.GYRO_WARN_NO_DEVICE} ({type(exc).__name__}: {exc})"
             log.warning("Gyro: %s", self.gyro_warning)
             return None
-        self._parts["gyro"] = gyro          # wird mit den anderen Teilen geschlossen
+        self._parts["gyro"] = gyro          # wird mit den anderen geschlossen
         return gyro
 
     def _run(self, calibrate: bool) -> bool:
-        """Ein Wettkampflauf mit Aufzeichnung. True = mit K2 abgebrochen."""
+        """Lauf mit Aufzeichnung, True bei K2."""
         robot = self.robot
         self.explorer = Explorer(robot, red_mode=self.red_mode, on_update=self._explorer_update,
                                  trace=self.rec.calc)
         self.rec.start_run(robot, self.red_mode)
         if self.camera:
-            self.camera.start_recording(self.rec)       # Kamerabilder nur ab Laufstart
+            self.camera.start_recording(self.rec)       # Kamerabilder erst ab Start
         calibrate = self.rec.flow("calibrate", calibrate)
         stopped = False
         try:
@@ -289,12 +282,12 @@ class RobotProgram:
         self.publish(force=True)
 
     def _explorer_update(self):
-        # Der Explorer meldet sich nur zwischen zwei Aktionen: Bewegungsanzeige ist übernommen.
+        # kommt nur zwischen zwei Aktionen, Bewegungsanzeige ist durch
         self.robot.motion = None
         self.publish(force=True)
 
     def fan_loop(self):
-        """Eigener Thread: Lüfter regeln, unabhängig davon, was der Roboter gerade tut."""
+        """Eigener Thread für den Lüfter."""
         while not self.closing:
             try:
                 self.fan.update()
@@ -308,7 +301,7 @@ class RobotProgram:
             self.camera.close()
         if self.robot:
             self.robot.interrupt("stop")
-            self.rec.closed.wait(1.0)       # laufende Aufzeichnung sauber abschließen
+            self.rec.closed.wait(1.0)       # Aufzeichnung fertig schreiben
             time.sleep(0.1)
         self._close_parts()
         if self.buttons:
@@ -322,15 +315,15 @@ class RobotProgram:
                 log.exception("Beim Schließen von %s", type(part).__name__)
         self._parts = {}
 
-    # --- Zustand an die Webseite ---------------------------------------------------
+    # --- Zustand an die Webseite ------------------------------------------------
 
     def publish(self, force: bool = False):
-        """Zustand an die Webseite schicken (gedrosselt). Läuft im Arbeits-Thread."""
+        """Zustand an die Webseite, gedrosselt. Arbeits-Thread."""
         now = time.monotonic()
         if not force and now - self._publish_t < config.ROBOT_PUBLISH_S:
             return
         self._publish_t = now
-        with self.rec.paused():             # Akku, Motorleistung, Uhr für die Anzeige: nicht Teil des Laufs
+        with self.rec.paused():             # Akku, Motorleistung, Uhr: nur Anzeige
             msg = self.state_msg()
         self.rec.state(msg)
         data = json.dumps(msg)
@@ -370,10 +363,10 @@ class RobotProgram:
         if msg["system"]["cpu_hot"]:
             msg["warnings"].append(f"CPU heiß ({fan.temp:.0f} °C)")
         if r:
-            try:                # nur Anzeige: ein Lesefehler am BrickPi3 darf den Lauf nicht abbrechen, letzte Werte bleiben
+            try:                # nur Anzeige, Lesefehler am BrickPi3 bricht den Lauf nicht ab, alte Werte bleiben
                 if time.monotonic() - self._battery_t > config.BATTERY_READ_S:
                     self._battery_t = time.monotonic()
-                    value = r.motors.battery()          # None = BrickPi3 antwortet gerade nicht (Motors meldet das selbst)
+                    value = r.motors.battery()          # None = BrickPi3 antwortet nicht (meldet Motors selbst)
                     if value is not None:
                         self.battery = value
                 power = list(r.motors.power())
@@ -392,7 +385,7 @@ class RobotProgram:
                                 "motor_power": self.motor_power},
                        battery_low=low)
             for part, prefix in ((r.motors, ""), (r.us, ""), (r.color, "Farbsensor: ")):
-                fault = getattr(part, "fault", "")     # Teil antwortet gerade nicht und richtet sich selbst neu ein
+                fault = getattr(part, "fault", "")     # Teil hängt, richtet sich selbst neu ein
                 if fault:
                     msg["warnings"].append(prefix + fault)
             if r.color.warning:
@@ -412,14 +405,14 @@ class RobotProgram:
                 msg["warnings"].append(self.gyro_warning)
             elif r.gyro is not None:
                 g = r.gyro.status()
-                # "Nullpunkt wird gemessen" ist vor dem Lauf normal (Roboter steht, Nullpunkt kommt gleich)
+                # "Nullpunkt wird gemessen" vor dem Lauf ist normal
                 if not g["ok"] and (self.status == "running" or not g["text"].startswith("Nullpunkt")):
                     msg["warnings"].append("Gyro: " + g["text"])
             if low:
                 msg["warnings"].append(f"Akku schwach ({battery:.1f} V)")
         if e:
             maze = e.maze
-            frontier = maze.frontier()      # einmal berechnen (Karte und Zähler)
+            frontier = maze.frontier()      # einmal rechnen, wird zweimal gebraucht
             msg.update(
                 mode=e.mode,
                 pose={"x": e.pos[0], "y": e.pos[1], "dir": int(e.heading)},
@@ -438,15 +431,15 @@ class RobotProgram:
         return msg
 
     def _send(self, data: str):
-        """Im Event-Loop: an die Webseite schicken, falls verbunden."""
+        """Im Event-Loop, an die Webseite wenn verbunden."""
         self.latest = data
         if self.ws is not None and not self.ws.closed:
             asyncio.ensure_future(self.ws.send_str(data))
 
     def _send_cam(self, msg: dict):
-        """Im Event-Loop: Kamerabild an die Webseite. Als Binärnachricht, damit die Webseite es nicht als „letzten Zustand“ merkt."""
+        """Im Event-Loop, Kamerabild an die Webseite. Binär, damit es nicht als letzter Zustand gespeichert wird."""
         if self.ws is not None and not self.ws.closed:
-            asyncio.ensure_future(self.ws.send_bytes(json.dumps(msg).encode()))   # binär = flüchtig (Kamerabild)
+            asyncio.ensure_future(self.ws.send_bytes(json.dumps(msg).encode()))   # binär = flüchtig
 
     def start_camera(self):
         if not config.CAM_ENABLED:
@@ -456,7 +449,7 @@ class RobotProgram:
         self.camera.start()
 
     async def link(self):
-        """Verbindung zur Webseite halten und Befehle von dort annehmen."""
+        """Verbindung zur Webseite halten, Befehle annehmen."""
         async with aiohttp.ClientSession() as session:
             while True:
                 try:
