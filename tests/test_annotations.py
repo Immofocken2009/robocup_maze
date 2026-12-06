@@ -108,6 +108,14 @@ class AnnotationsTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("error", await reply.json())
             self.assertNotIn(self.tmp.name, json.dumps(await reply.json()))
 
+    async def test_schraege_kante(self):
+        slanted = dict(GOOD, edges=[{"x": 50, "y0": 10, "y1": 90, "x1": 70}, {"x": 5, "y0": 1, "y1": 9, "x1": 5}])
+        self.assertEqual((await self.save(slanted)).status, 200)
+        item = await (await self.client.get("/api/annot/item", params={"run": RUN, "i": 0})).json()
+        self.assertEqual(item["edges"], [{"x": 50, "y0": 10, "y1": 90, "x1": 70}, {"x": 5, "y0": 1, "y1": 9}])
+        bad = dict(GOOD, edges=[{"x": 50, "y0": 10, "y1": 90, "x1": 999}])
+        self.assertEqual((await self.save(bad)).status, 400)
+
     async def test_roundtrip(self):
         self.assertEqual(await (await self.client.get("/api/annot/item", params={"run": RUN, "i": 0})).json(), {})
         self.assertEqual((await self.save(GOOD)).status, 200)

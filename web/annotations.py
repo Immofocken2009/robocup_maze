@@ -133,10 +133,15 @@ def validate(ann) -> dict:
         raise BadRequest(f"edges: Liste mit höchstens {MAX_EDGES} Einträgen erwartet")
     edges = []
     for e in edges_in:
-        if not isinstance(e, dict) or set(e) != {"x", "y0", "y1"}:
-            raise BadRequest("edges: je {x, y0, y1} erwartet")
-        edges.append({"x": _num(e["x"], REF_W, "edges x"), "y0": _num(e["y0"], REF_H, "edges y0"),
-                      "y1": _num(e["y1"], REF_H, "edges y1")})
+        if not isinstance(e, dict) or set(e) not in ({"x", "y0", "y1"}, {"x", "y0", "y1", "x1"}):
+            raise BadRequest("edges: je {x, y0, y1} erwartet, optional x1 für schräge Kanten")
+        edge = {"x": _num(e["x"], REF_W, "edges x"), "y0": _num(e["y0"], REF_H, "edges y0"),
+                "y1": _num(e["y1"], REF_H, "edges y1")}
+        if "x1" in e:       # x gehört zu y0, x1 zu y1; fehlt x1, ist die Kante senkrecht
+            x1 = _num(e["x1"], REF_W, "edges x1")
+            if x1 != edge["x"]:
+                edge["x1"] = x1
+        edges.append(edge)
     tags = ann.get("tags", [])
     if not isinstance(tags, list) or any(not isinstance(t, str) or t not in TAGS for t in tags):
         raise BadRequest("tags: nur " + ", ".join(TAGS) + " erlaubt")

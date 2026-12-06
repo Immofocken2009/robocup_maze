@@ -44,7 +44,12 @@ function anNormalize(d) {
     for (const w of d.walls) if (Array.isArray(w) && w.length >= 2 && w.every(anIsPt)) a.walls.push(w.map((p) => [p[0], p[1]]));
   }
   if (Array.isArray(d.edges)) {
-    for (const e of d.edges) if (e && anIsNum(e.x) && anIsNum(e.y0) && anIsNum(e.y1)) a.edges.push({ x: e.x, y0: e.y0, y1: e.y1 });
+    for (const e of d.edges) {
+      if (!(e && anIsNum(e.x) && anIsNum(e.y0) && anIsNum(e.y1))) continue;
+      const k = { x: e.x, y0: e.y0, y1: e.y1 };
+      if (anIsNum(e.x1) && e.x1 !== e.x) k.x1 = e.x1;
+      a.edges.push(k);
+    }
   }
   if (Array.isArray(d.seams)) {
     for (const s of d.seams) if (Array.isArray(s) && s.length >= 2 && anIsPt(s[0]) && anIsPt(s[1])) a.seams.push([[s[0][0], s[0][1]], [s[1][0], s[1][1]]]);
@@ -53,11 +58,15 @@ function anNormalize(d) {
   return a;
 }
 
-// Senkrechte Kante aus zwei Klicks: x vom ersten Klick, y0 < y1; null wenn zu kurz
+// Kante aus zwei Klicks, auch schräg: (x, y0) oben, (x1, y1) unten; x1 fehlt bei senkrechten Kanten; null wenn zu kurz
 function anEdgeFromClicks(p, q, minLen = 2) {
-  const y0 = Math.min(p[1], q[1]), y1 = Math.max(p[1], q[1]);
-  return y1 - y0 < minLen ? null : { x: p[0], y0, y1 };
+  if (Math.hypot(q[0] - p[0], q[1] - p[1]) < minLen) return null;
+  const [a, b] = p[1] <= q[1] ? [p, q] : [q, p];
+  const e = { x: a[0], y0: a[1], y1: b[1] };
+  if (b[0] !== a[0]) e.x1 = b[0];
+  return e;
 }
+const anEdgeEnd = (e) => (e.x1 === undefined ? e.x : e.x1);
 
 // Nächstes gezeichnetes Element zum Punkt (x, y) in Referenzkoordinaten, höchstens tol entfernt
 function anHit(a, x, y, tol) {
@@ -66,7 +75,7 @@ function anHit(a, x, y, tol) {
   a.walls.forEach((w, i) => {
     for (let k = 0; k + 1 < w.length; k++) consider("walls", i, anDistPointSeg(x, y, w[k][0], w[k][1], w[k + 1][0], w[k + 1][1]));
   });
-  a.edges.forEach((e, i) => consider("edges", i, anDistPointSeg(x, y, e.x, e.y0, e.x, e.y1)));
+  a.edges.forEach((e, i) => consider("edges", i, anDistPointSeg(x, y, e.x, e.y0, anEdgeEnd(e), e.y1)));
   a.seams.forEach((s, i) => consider("seams", i, anDistPointSeg(x, y, s[0][0], s[0][1], s[1][0], s[1][1])));
   return best;
 }
@@ -154,7 +163,7 @@ const annotate = {
     r2.setAttribute("role", "group");
     r2.setAttribute("aria-label", "Werkzeuge");
     E.tools = {};
-    for (const [id, label, css] of [["wall", "Wandfuß", "--an-wall"], ["edge", "Senkrechte Kante", "--an-edge"],
+    for (const [id, label, css] of [["wall", "Wandfuß", "--an-wall"], ["edge", "Kante", "--an-edge"],
                                     ["seam", "Naht", "--an-seam"], ["erase", "Radieren", "--muted"]]) {
       const b = this.button(`an-tool-${id}`, label, () => this.setTool(id));
       b.classList.add("an-tool");
@@ -210,9 +219,9 @@ const annotate = {
     E.info = this.el("p", "an-info small");
     E.info.id = "an-info";
     E.help = this.el("p", "an-help muted small",
-      "Tasten: 1 Wandfuß, 2 Senkrechte Kante, 3 Naht, 4 Radieren · Enter oder Doppelklick beendet den Wandfuß, " +
+      "Tasten: 1 Wandfuß, 2 Kante (auch schräg), 3 Naht, 4 Radieren · Enter oder Doppelklick beendet den Wandfuß, " +
       "Esc bricht ab · Strg+Z rückgängig · ←/→ oder A/D blättern · N nächstes ohne Einzeichnung. " +
-      "Kante und Naht: zwei Klicks oder ziehen.");
+      "Kante und Naht: zwei Klicks oder ziehen, die Linie darf schräg liegen.");
 
     root.replaceChildren(r1, r2, r3, wrap, r4, E.info, E.help);
 
@@ -738,7 +747,7 @@ const annotate = {
       this.dots(c, pts, col.wall);
     });
     this.ann.edges.forEach((e, i) => {
-      const pts = [P([e.x, e.y0]), P([e.x, e.y1])];
+      const pts = [P([e.x, e.y0]), P([anEdgeEnd(e), e.y1])];
       this.stroke(c, pts, isHot("edges", i) ? "#ffffff" : col.edge, isHot("edges", i) ? 4 : 2.5);
       this.dots(c, pts, col.edge);
     });
@@ -754,9 +763,7 @@ const annotate = {
       const pts = d.pts.map(P);
       this.dots(c, pts, color);
       if (this.cursor) {
-        let tip = P(this.cursor);
-        if (d.tool === "edge") tip = [pts[0][0], tip[1]];     // x kommt vom ersten Klick
-        this.stroke(c, [...pts, tip], color, 2, [6, 4]);
+        this.stroke(c, [...pts, P(this.cursor)], color, 2, [6, 4]);
       } else if (pts.length > 1) {
         this.stroke(c, pts, color, 2, [6, 4]);
       }
