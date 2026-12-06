@@ -22,6 +22,7 @@ from hardware.color_sensor import COLOR_TO_TILE, ColorSensor, build_calibration,
 from hardware.gyro import GyroIntegrator, status_of
 from hardware.robot import RealRobot
 from hardware.ultrasonic import SIDES, Ultrasonic
+from hardware.vision_link import VisionLink
 from navigation.maze_map import Dir, Pos, TileType
 from simulation.sim_robot import SimController, SimWorld
 
@@ -714,9 +715,12 @@ class SimDrivingRobot(RealRobot):
 
     def __init__(self, hardware: SimHardware, controller: SimController | None = None,
                  on_change: Callable[[], None] | None = None):
+        if config.CAM_ASSIST >= 1 and hardware.camera is None:      # Kamera als Bewegungssinn: Proben aus den wahren Bewegungen
+            hardware.enable_camera()
         super().__init__(hardware.motors, hardware.ultrasonic, hardware.color,
                          on_change=on_change, clock=hardware.clock,
-                         gyro=hardware.gyro if hardware.gyro_enabled else None)
+                         gyro=hardware.gyro if hardware.gyro_enabled else None,
+                         vision=VisionLink(hardware.camera) if config.CAM_ASSIST >= 1 else None)
         self.controller = controller
         self.actions = 0
 

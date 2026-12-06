@@ -46,8 +46,8 @@ Session mit Kamerazugriff ausprobiert werden sollen. Die Pläne und Anleitungen 
 | AP0 | Montage, Zeitbezug, Belichtung, Nullpegel (E0–E4) | B | offen | – |
 | AP1 | **Struktur-Inventur E1** (Entscheidung Plan oder Rückfall) | B | offen | AP0 (E0/E3 hilfreich) |
 | AP2 | Eichung Fahrt/Drehung (E5/E6) und Messvertrag M1–M5 | B | offen | AP1 positiv |
-| AP3 | Prüfer/Reaktionen/`SimCamera`/Fehlerinjektion in der Simulation | A | **teilweise (2026-12-03):** Prüfer `hardware/motion_judge.py`, `SimCamera` + Fehlerinjektion (`stuck`, `snag_on_turn`, `slip_back`, `blind`) gebaut und getestet; **offen:** Reaktionsleiter, Simulationsläufe (0 Fehlalarme, Fehlerfälle gelöst, Bitgleichheit bei `CAM_ASSIST` 0) | – (Zahlen aus AP2 später einsetzen) |
-| AP4 | `Vision.poll`, Aufzeichnung, Replay, Schalter, Spur (S1) | A | **teilweise:** `vision/egomotion.py` (`probe`) und `vision/health.py` gebaut; **offen:** Probe im Kamera-Kindprozess, `Vision.poll`, Einbau in `RealRobot`, `CAM_ASSIST` in `config.py`, Replay, Spur `bewegung_urteil` | D5 (angenommen) |
+| AP3 | Prüfer/Reaktionen/`SimCamera`/Fehlerinjektion in der Simulation | A | **S1/S2 fertig (2026-12-03):** Prüfer `hardware/motion_judge.py`, `SimCamera` + Fehlerinjektion, Simulationsabnahme (0 Fehlalarme, Stufe 1 bitgleich zu Stufe 0, `stuck` erkannt, Stufe 2 löst den Rückzug aus); **offen:** Reaktionsarten R2–R5 (S3) | – (Zahlen aus AP2 später einsetzen) |
+| AP4 | `Vision.poll`, Aufzeichnung, Replay, Schalter, Spur (S1) | A | **fertig (2026-12-03):** `CameraFeed.poll`, Probe im Kamera-Kindprozess, `hardware/vision_link.py` (`VisionLink`, `JudgeFeed`), Einbau in `RealRobot` (`vision=`), `CAM_ASSIST` (0), Aufzeichnung `vision.poll`, `ReplayVision`, Spuren `bewegung_urteil`/`kamera_festgefahren`; **offen:** Probe am echten Roboter prüfen (CPU, Latenz, E2) | D5 (Struktur bestätigt, Adapter in `hardware/vision_link.py`) |
 | AP5 | Fehlerbilder provozieren (E7–E13, E-A) und Schwellen bestimmen | B | offen | AP2, `tools/cam_experiment.py` |
 | AP6 | Stufe S1 am Roboter prüfen (E18, 5 Läufe) | B + A | offen | AP4, AP5 |
 | AP7 | S2/S3 (Rückzug früher, neue Rückzugsarten) | A, B | offen | AP6 + Freigabe |
@@ -61,7 +61,7 @@ Session mit Kamerazugriff ausprobiert werden sollen. Die Pläne und Anleitungen 
 | D2 | Eigene Kalibrierdatei `data/camera.json` für Höhe/Neigung/Horizont? | ja, wie `ultrasonic.json`; Eichfahrt als `call.py`-Schalter `--camera` |
 | D3 | OpenCV (`python3-opencv`) zulassen? | zunächst **nein** (numpy genügt, 1,2 ms); erst wenn echte Bilder Merkmalspunkte brauchen |
 | D4 | **Beschleunigungssensor** des MPU-6050 zusätzlich auslesen? | ja zum Vergleich (E-A); kleiner Treiberzusatz, löst F1–F4/F9 ohne Bildstruktur |
-| D5 | Dateistruktur für den Einbau (`vision/egomotion.py`, `vision/health.py`, `hardware/motion_judge.py`, Tests, `SimCamera`) | wie in 04 §4.2 vorgeschlagen |
+| D5 | Dateistruktur für den Einbau | **entschieden 2026-12-03:** wie in 04 §4.2, der Abfrage-Adapter in eigener Datei `hardware/vision_link.py` |
 | D6 | Zusatzbeleuchtung (H3) und Bodenflusssensor (H5) | beides nur nach Klärung (Regel Identification Light; Datenblatt/Betriebshöhe) und nach E1 |
 
 ## Stand der Umsetzung (2026-12-03, Commit 481dc20)
@@ -71,13 +71,15 @@ Session mit Kamerazugriff ausprobiert werden sollen. Die Pläne und Anleitungen 
 * `hardware/motion_judge.py` (Prüfer, wirft nie, ohne Uhr), `tests/test_motion_judge.py` (31 Tests)
 * `SimCamera` und Fehlerinjektion in `simulation/sim_hardware.py`, `tests/test_sim_camera.py` (17 Tests, ohne Injektion bitgleich)
 * `tools/cam_experiment.py` + `tools/cam_scenarios/` + `tests/test_cam_experiment.py` (16 Tests, nie am Roboter gelaufen)
-* Annahme: Dateistruktur D5 wie in 04 §4.2 vorgeschlagen (Projektinhaber hat die Umsetzung beauftragt, Zustimmung zur Struktur nicht ausdrücklich bestätigt).
+* Dateistruktur D5 vom Projektinhaber am 2026-12-03 bestätigt (Adapter in `hardware/vision_link.py`).
 
-**Noch zu tun (Session A):** Einbindung in den Fahrcode (`Vision.poll`, `RealRobot`, `config.CAM_ASSIST` = 0, Spuren, `tools/replay_run.py`), Reaktionsleiter (S2/S3), Simulationsläufe nach 04 §4.6, `analyse_lauf.py` am Ende von `cam_experiment`, Doku in `CLAUDE.md`/`docs/projekt/` (Struktur, Testzahl), Gesamtsuite und `pyflakes` (auf dem Pi bisher nicht installiert, die Agenten haben nur `py_compile` benutzt) **noch nicht gelaufen**.
+**Fertig am 2026-12-03 (Session A, zweiter Teil, Stufen S1/S2, Standard `CAM_ASSIST` = 0):** Einbindung in den Fahrcode (`CameraFeed.poll`, Probe im Kindprozess, `hardware/vision_link.py`, `RealRobot(vision=...)`, `config.CAM_ASSIST` und Nebenwerte, Spuren `bewegung_urteil`/`kamera_festgefahren`, Aufzeichnung `vision.poll`, `ReplayVision`), Stufe 2 (vorhandener Rückzug früher bei „festgefahren“ in der Vorwärtsfahrt), Simulationsabnahme nach 04 §4.6 (Ergebnis in `docs/projekt/sensoren.md`), `tests/test_vision_link.py` (18 Tests), Gesamtsuite (534 Tests) und `pyflakes` (jetzt installiert) grün. Beschreibung: `docs/projekt/sensoren.md` „Kamera als Bewegungssinn“.
+
+**Noch zu tun (Session A):** Stufe 3 (Reaktionen R2–R5: Rückwärts-Gegenrichtung, 2×45°-Drehung bei `dreht_nicht`/`schwenkt`, `position_unsure` im Explorer, Weg-Messung) nach Freigabe durch den Projektinhaber; `analyse_lauf.py` am Ende von `cam_experiment`.
 
 **Noch zu tun (Session B, Roboter nötig):** alle Experimente E0–E18 und E-A, Messvertrag M1–M13; die Platzhalterwerte in `SimCamera` (Latenz 0,05 s, Rauschen, 10 % „kein Gefüge“) sind Annahmen.
 
-**Beim Projektinhaber:** D1–D6 offen (D5 siehe oben).
+**Beim Projektinhaber:** D1–D4 und D6 offen; Freigabe von Stufe 3 und von `CAM_ASSIST` > 0 am echten Roboter (erst nach E1/E7).
 
 ## Rückfallplan
 
@@ -85,6 +87,6 @@ Fällt E1 negativ aus (zu wenig Struktur): V1/V3/V5 werden eingestellt oder auf 
 
 ## Nächste Schritte (Stand 2026-12-02)
 
-1. Projektinhaber: D1–D6 durchsehen (nur D1, D4, D5 blockieren den Anfang).
+1. Projektinhaber: D1, D4 durchsehen (blockieren den Anfang der Experimente).
 2. **Session B:** Anleitung 05 lesen, E0–E4 und **E1**, Ergebnis melden (bestanden/nicht bestanden), erst dann weitermachen.
-3. **Session A:** AP3 (Prüfer/Reaktionen/`SimCamera`/Fehlerinjektion in der Simulation) nach Freigabe D5 beginnen, mit `consistency.py` als Vorlage.
+3. **Session A:** Stufe 3 (R2–R5) nach Freigabe; Zahlen aus dem Messvertrag in `SimCamera` und `Params` einsetzen, sobald Session B sie liefert.

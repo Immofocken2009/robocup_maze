@@ -85,7 +85,7 @@ Kalibrierung und Erkennung von Ultraschall und Farbsensor, Kamera vorne. Gehört
     Lauf-Log: `t` (Schreibzeit), `ct` (Aufnahmezeit, Uhr wie alle Einträge), `off`/`len` (Lage in der .cam-Datei), `w`/`h`, `det` (Auswertung des kleinen Bilds, Koordinaten
     dort). Kodieren und Schreiben in einem eigenen Thread (`CamRecorder`), wartende Bilder über 3 werden verworfen und gezählt (die Fahrt hat Vorrang). Unter
     `CAM_REC_MIN_FREE_MB` (2000) freiem Platz (beim Start und alle 50 Bilder) wird nicht (mehr) aufgezeichnet, Warnung auf der Webseite. Nichts wird automatisch gelöscht.
-    Das Nachrechnen (`tools/replay_run.py`) ignoriert die Zeilen `cam`; sobald die Auswertung die Fahrt steuert, kommen ihre Werte als aufgezeichneter Eingang dazu.
+    Das Nachrechnen (`tools/replay_run.py`) ignoriert die Zeilen `cam`; die Bewegungsproben der Auswertung kommen als aufgezeichneter Eingang `vision.poll` dazu (siehe „Kamera als Bewegungssinn“).
   - **Auswerten ohne das Session-Limit zu sprengen** (Vorgabe Projektinhaber: ca. 500 Bilder je Lauf): Bilder nie einzeln ansehen. `python3 -m tools.cam_review stats` (Tabelle als
     Text), `sheet` (Kontaktbogen: viele Bilder verkleinert mit Zeit, Aktion und Einzeichnung in EINEM Bild; `--events` = Bilder um Rutscht/Schleift/Kein Fortschritt/
     Rückzug/Blockiert), `frame <Zeit>` (ein Bild voll). Neue Auswertung/Schwellen offline mit Skripten über alle Bilder rechnen und nur Zahlen ansehen; Bildansicht an Haiku-Agenten
@@ -93,4 +93,25 @@ Kalibrierung und Erkennung von Ultraschall und Farbsensor, Kamera vorne. Gehört
   - Die Erkennung sind Kandidaten (weiße Wände auf weißem Boden, kontrastarm, Licht), Schwellen `CAM_*` in `config.py` mit echten Bildern abstimmen.
     Farbreihenfolge (`BGR888` = Bytes [R, G, B]) und Kantenwerte noch nicht an echten Labyrinthbildern geprüft. Tests `tests/test_vision.py` (künstliche Bilder).
   - **Ziel der Kamera (Vorgabe Projektinhaber 2026-12-01):** Sie soll **Bodenwellen („Bumper“) und Brücken** (und ähnliche Hindernisse/Höhenänderungen im Feld) erkennen. Noch nicht umgesetzt; heute nur Anzeige und Aufzeichnung (Stufe 0). Zu klären, wenn es angegangen wird: Einbauhöhe/Neigung (bei 4,5 cm Höhe geradeaus sieht sie fast nur Wände, für den Boden vor dem Roboter müsste sie nach unten geneigt oder höher sitzen), Zusammenspiel mit Gyro (Neigung über den Beschleunigungssensor, vorgemerkt) und der Rampen-/Bodenwellen-Regeln 2027 (`docs/regelwerk_2027.md`, `docs/perfekter_lauf.md`).
+  - **Kamera als Bewegungssinn (`CAM_ASSIST`, seit 2026-12-03, Plan `plaene/kamera_fahrverhalten/`, Stufen S1/S2; Standard 0 = aus, Verhalten und Aufzeichnung wie ohne):** Die Kamera
+    ersetzt Gyro und Ultraschall nicht, sie ist ein unabhängiger Beleg für „bewegt sich“/„steht“. Ablauf: Der Kamera-Prozess rechnet je Bildpaar (nur bei `CAM_ASSIST` ≥ 1) eine Probe
+    (`vision/egomotion.py` `probe`: `ct`, `dx`, `dy`, `zoom`, `peak`, `energy`, `health`; Raten je Sekunde, 160x120 aus 320x240) und schickt sie in der Statusnachricht; `CameraFeed.poll()`
+    gibt jede genau einmal zurück (älter als `CAM_PROBE_MAX_AGE_S` verworfen). `hardware/vision_link.py`: `VisionLink.poll(n)` ist der aufgezeichnete Eingang `vision.poll` (nur Treffer,
+    `n` = Nummer des Aufrufs für die eindeutige Zuordnung beim Nachrechnen); `JudgeFeed` bildet daraus mit den schon gelesenen Werten (Encoder, Gyro-Winkel, letzter Motorbefehl, Abstand
+    vorne) ein `Sample` für den `MotionJudge` (`hardware/motion_judge.py`): Raten über `CAM_RATE_WINDOW_S` (0,2 s), Kamerawerte als **Median** im Fenster, Zeit = Aufnahmezeit der Probe
+    (keine eigenen Uhr- oder Hardware-Aufrufe). Proben ohne Bild („dunkel“ …) oder ohne Gefüge zählen nicht; kommen `CAM_STALE_POLLS` (200) Abfragen lang keine Proben, beginnt der Prüfer
+    neu und behauptet nichts. Der Prüfer beginnt außerdem mit jeder Aktion und nach jedem Rückzug neu (`RealRobot._judge_reset`), sonst löste ein noch gültiges Urteil sofort wieder aus.
+    **Stufe 1** (`CAM_ASSIST` 1): Urteil nur melden (Spur `bewegung_urteil`: Zustand, seit, Beleg; bei jeder Änderung). **Stufe 2** (`CAM_ASSIST` 2): meldet er „festgefahren“ während der
+    Vorwärtsfahrt, löst das denselben Rückzug aus wie „Rutscht vorne“, nur früher (Spur `kamera_festgefahren`, siehe „Rückzug in Stufen“ in `fahrcode.md`). Stufe 3 (neue Rückzugsarten R2–R5,
+    Positionsunsicherheit im Explorer) ist **nicht gebaut**. `main.py` reicht `VisionLink(lambda: self.camera)` nur bei `CAM_ASSIST` ≥ 1 und `CAM_ENABLED` an `RealRobot`; die Simulation legt dann
+    selbst eine `SimCamera` an (`SimDrivingRobot`).
+    **Nachrechnen:** Kopf der Aufzeichnung hat `vision` (wahr nur mit Kamera als Bewegungssinn); `ReplayVision` (`tools/replay_run.py`) liefert die Proben nach Nummer; ältere Aufzeichnungen ohne
+    `vision` rechnen sich ohne Prüfer nach, auch wenn `CAM_ASSIST` inzwischen an ist (Tests `RecordReplayTest`).
+    **Abnahme in der Simulation** (Fahrphysik mit Rauschen und Schlupf, `SimCamera` mit den Platzhalterwerten, also **Obergrenze**, nicht das Verhalten echter Bilder): Fehlalarme 0 in 4 Labyrinthen × 12 Seeds
+    (einfach, sonderboeden, offener_raum, gross), Stufe 1 fährt **bitgleich** wie Stufe 0 (48/48 gleiche Zeit, Karte und Rechenschritte). Fehlerinjektion `stuck` (Ketten laufen 1,5 s, Roboter steht), Stufe 0 gegen 2:
+    4 Labyrinthe × 2 Seeds × 8 Zeitpunkte (6–48 s) = 64 Läufe: Stufe 0 fertig 62/64, Stufe 2 fertig 63/64 (ein Lauf, der ohne Kamera „Start nicht erreicht“ endete, wurde fertig); 13 Meldungen
+    „festgefahren“, davon 7 Mal während der Vorwärtsfahrt und damit mit Reaktion (die übrigen im Stand oder beim Drehen); Summe der Laufzeit 12981 s → 12950 s. Verzug von Beginn der Störung bis zur Meldung
+    0,58–1,65 s (meist 0,6–0,8 s: Fenster 0,2 s + Bestätigung 0,4 s + Bildabstand); das Ziel „≤ 0,6 s“ aus 04 §4.6 ist damit **nicht in jedem Fall** erreicht. Der Gewinn von Stufe 2 ist in der Simulation klein,
+    weil dort vor einer Wand der Ultraschall (`_front_slips`) ähnlich früh anschlägt; er läge dort, wo keine Wand in Reichweite ist (Simulation zeigt das nicht). Skripte: nicht im Repo (Wegwerf, `/tmp`).
+    **Offen (nur mit dem Roboter): Experimente E0–E18, Messvertrag M1–M13, echte Schwellen; erst dann `CAM_ASSIST` über 0.**
   - Geplante Stufen: (1) Bildbewegung als Fortschrittsprüfung, (2) Wandende-Warnung im Toten Winkel, (3) Schrägstand/Versatz aus den Wandlinien, (4) Bodenfarben-Vorausschau.

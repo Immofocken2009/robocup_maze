@@ -28,6 +28,7 @@ from hardware.robot import LackOfProgress, RealRobot, RunStopped, TimeUp
 from hardware.run_log import Clock, Recorder
 from hardware.ultrasonic import NAMES, Ultrasonic
 from navigation.explorer import Explorer
+from hardware.vision_link import VisionLink
 from vision.camera import CameraFeed
 
 log = logging.getLogger("robot")
@@ -223,7 +224,8 @@ class RobotProgram:
             return False
         gyro = self._init_gyro()
         self.robot = RealRobot(self._parts["motors"], self._parts["us"], self._parts["color"], on_change=self.publish,
-                               clock=Clock(), settings_file=config.SETTINGS_FILE, gyro=gyro)
+                               clock=Clock(), settings_file=config.SETTINGS_FILE, gyro=gyro,
+                               vision=VisionLink(lambda: self.camera) if config.CAM_ASSIST >= 1 and config.CAM_ENABLED else None)
         self.rec.attach(self.robot)
         self._init_buttons()
         self.error = None

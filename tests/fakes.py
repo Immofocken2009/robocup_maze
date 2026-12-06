@@ -259,3 +259,26 @@ class FakeGyro:
 
     def status(self) -> dict:
         return {"angle": self.angle, "rate": 0.0, "bias": 0.0, "ok": True, "text": "", "overflows": 0, "errors": 0}
+
+
+class FakeVision:
+    """Kamera-Nachbau für die Tests (statt VisionLink): `poll(n)` gibt die vorgegebenen Bewegungsproben nacheinander zurück, None = keine
+    neue Probe. `calls` merkt sich die Nummern der Aufrufe."""
+
+    def __init__(self, probes=()):
+        self.queue = list(probes)
+        self.calls: list[int] = []
+
+    def push(self, probe: dict | None):
+        self.queue.append(probe)
+
+    def poll(self, n: int = 0):
+        self.calls.append(n)
+        return self.queue.pop(0) if self.queue else None
+
+
+def cam_probe(ct: float, dx: float = 0.0, dy: float = 0.0, zoom: float = 0.0, peak: float = 0.2, energy: float = 2.0,
+              health: str = "ok") -> dict:
+    """Eine Bewegungsprobe wie vision/egomotion.py `probe` (Raten je Sekunde)."""
+    return {"ct": ct, "dx": dx, "dy": dy, "zoom": zoom, "peak": peak, "energy": energy, "n": 400, "health": health}
+

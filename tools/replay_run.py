@@ -182,6 +182,19 @@ class ReplayGyro:
         return {"ok": True}
 
 
+class ReplayVision:
+    """Kamera beim Nachrechnen: `poll(n)` liefert die aufgezeichnete Probe der n-ten Abfrage, sonst None (aufgezeichnet sind nur die Treffer)."""
+
+    def __init__(self, replay: Replay):
+        self.replay = replay
+
+    def poll(self, n: int = 0):
+        rec = self.replay.inputs[self.replay.i] if self.replay.i < len(self.replay.inputs) else None
+        if rec is not None and rec["src"] == "vision.poll" and rec.get("a") == [n]:
+            return self.replay.take("vision.poll", (n,))
+        return None
+
+
 def apply_config(recorded: dict) -> list[str]:
     """config-Werte von damals einsetzen. Ergebnis: Namen der Werte, die sich seitdem geändert haben."""
     changed = []
@@ -219,7 +232,8 @@ def replay_run(records: list[dict], show_calc: bool = False) -> tuple[bool, str]
     head = replay.head
     robot = RealRobot(ReplayMotors(replay), ReplayUltrasonic(replay), ReplayColor(replay),
                       clock=ReplayClock(replay),
-                      gyro=ReplayGyro(replay) if head.get("gyro") else None)
+                      gyro=ReplayGyro(replay) if head.get("gyro") else None,
+                      vision=ReplayVision(replay) if head.get("vision") else None)
     robot.corridor_cm = head["corridor_cm"]
     robot._read_interrupt = lambda: replay.sparse("robot._read_interrupt")
     if any(rec.get("src") == "robot.load_settings" for rec in replay.inputs):   # Lauf mit Einstellungen der Webseite

@@ -48,7 +48,7 @@
      Python-Modul in `web/`; Tests je Modul eine Datei, gemeinsame Nachbauten in `tests/fakes.py`. Wer eine Funktion in ein anderes
      Modul verschiebt, lässt den Namen am alten Ort importierbar (Re-Export mit `# noqa: F401`), damit andere Agenten nichts anpassen müssen.
    - **Jeder Agent prüft selbst:** `python3 -m pyflakes <seine Dateien>` und die Tests seines Moduls (`python3 -m unittest tests.test_xyz`);
-     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 434 Tests, ca. 21 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 70 s) und bei
+     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 534 Tests, ca. 30 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 110 s) und bei
      Änderungen an `web/` den Browser-Test (siehe Befehle). Die Tests laufen auch ohne Pi: `brickpi3`, `lgpio`, `smbus2` werden
      optional importiert (fehlen sie, schlägt erst das Anlegen der Hardware-Objekte fehl, auf dem Pi ändert sich nichts).
    - **Nachrechnen bleibt 1:1:** Reihenfolge und Inhalt der Hardware-Aufrufe (`clock`, `motors`, `us`, `color`) und der `trace`-Aufrufe
@@ -140,6 +140,8 @@ robocup/
 │   ├── gyro.py            #   MPU-6050: Drehrate aus dem FIFO, Nullpunkt, Winkel (GyroIntegrator ohne Hardware, Gyro mit I2C)
 │   ├── steering.py        #   Lenkung geradeaus (Steering, PD-Regler, fit_slope = Ausgleichsgerade fürs D) und Schrägstand-Schätzung (HeadingEstimate), ohne Hardware
 │   ├── drive_math.py      #   Haltepunkt im Kachelraster (stop_distance*, stop_median), Nachsetzen (arrival_fix/arrival_target), Stillstandswächter, centering_plan, ohne Hardware
+│   ├── motion_judge.py    #   Konsistenzprüfer MotionJudge (Befehl, Encoder, Gyro, Kamera, Ultraschall: festgefahren, dreht_nicht, ...), ohne Hardware, ohne Uhr
+│   ├── vision_link.py     #   Kamera -> Prüfer: VisionLink (Abfrage `poll`, aufgezeichneter Eingang `vision.poll`), JudgeFeed (Raten und Sample für den Prüfer), nur mit CAM_ASSIST >= 1
 │   └── robot.py           #   echter Roboter (RealRobot): setzt navigation/robot_interface.py um; Ausnahmen RunStopped, TimeUp, ...
 │                          #   (Namen aus steering.py und drive_math.py bleiben über hardware.robot importierbar)
 ├── navigation/            # reine Logik, kennt keine Hardware
@@ -148,12 +150,14 @@ robocup/
 │   ├── explorer.py        #   Erkundungslogik
 │   └── robot_interface.py #   Schnittstelle Explorer <-> Roboter (Simulation und echter Roboter)
 ├── vision/                # Kamera vorne (Orientierung), seit 2026-11-18
-│   ├── camera.py          #   Kamera in eigenem Prozess (picamera2), CameraFeed = Aufpasser-Thread im Roboterprogramm: Nachricht „cam“, Aufzeichnung, Neustart
+│   ├── camera.py          #   Kamera in eigenem Prozess (picamera2), CameraFeed = Aufpasser-Thread im Roboterprogramm: Nachricht „cam“, Aufzeichnung, Neustart, `poll()` (Bewegungsproben bei CAM_ASSIST >= 1)
+│   ├── egomotion.py       #   Eigenbewegung aus zwei Bildern (Verschiebung, Ausdehnung), `probe()` für den Fahrcode, nur numpy
+│   ├── health.py          #   Bild-Selbstprüfung (ok, dunkel, ueberbelichtet, kein_gefuege)
 │   ├── recording.py       #   CamRecorder: Rohbilder eines Laufs nach logs/<Lauf>.cam, Index als Zeilen „cam“ im Lauf-Log
 │   └── analysis.py        #   Bildauswertung mit numpy (senkrechte Kanten, Linien Boden/Wand, Bodenausschnitt, Bewegung), ohne Hardware
 ├── simulation/            # Erkundung ohne echten Roboter testen
 │   ├── sim_robot.py       #   Labyrinth, Steuerung, kachelweiser Roboter (nur für die Tests)
-│   ├── sim_hardware.py    #   Fahrphysik: nachgebildete Ketten, Ultraschall, Farbsensor, Sim-Uhr
+│   ├── sim_hardware.py    #   Fahrphysik: nachgebildete Ketten, Ultraschall, Farbsensor, Sim-Uhr, SimCamera (Bewegungsproben ohne Bilder) und Fehlerinjektion (stuck, snag_on_turn, slip_back, blind)
 │   ├── maze_generator.py  #   Zufallslabyrinthe nach Regelwerk 2026
 │   └── mazes/             #   Testlabyrinthe als JSON
 ├── web/                   # Webseite (flach; seit 2026-11-16 je Reiter/Bereich eine Datei)
@@ -175,13 +179,14 @@ robocup/
 │   └── style.css
 ├── tools/                 # Testprogramme (Motoren, Sensoren, Farbkalibrierung), calibrate_ultrasonic.py
 │                          #   (Ultraschall kalibrieren), replay_run.py (Lauf nachrechnen),
-│                          #   test_gyro.py (Einbaulage, Achse, Vorzeichen, Skalierung einmessen; auch `call.py --gyro`)
+│                          #   test_gyro.py (Einbaulage, Achse, Vorzeichen, Skalierung einmessen; auch `call.py --gyro`),
+│                          #   cam_experiment.py + cam_scenarios/ (Versuchswerkzeug für die Kamera-Session, Plan plaene/kamera_fahrverhalten; nie am Roboter gelaufen)
 ├── tests/                 # automatische Tests (unittest), je Modul eine Datei:
 │                          #   fakes.py (nachgebaute Hardware und SimClock, kein Testmodul), parallel.py (alle Tests parallel starten,
 │                          #   kein Testmodul), test_robot.py (RealRobot: vorwärts, Taster,
 │                          #   Einstellungen, blind), test_steering.py, test_centering.py, test_hardware.py (Motors.float,
 │                          #   Kalibrierprogramme, call.py), test_run_log.py, test_recordings.py, test_network.py,
-│                          #   test_vision.py, test_gyro.py, test_sim_hardware.py, test_explorer.py, test_pathfinding.py, test_maze_map.py, test_maze_generator.py, test_fan.py
+│                          #   test_vision.py, test_vision_ego.py, test_motion_judge.py, test_vision_link.py, test_sim_camera.py, test_cam_experiment.py, test_gyro.py, test_sim_hardware.py, test_explorer.py, test_pathfinding.py, test_maze_map.py, test_maze_generator.py, test_fan.py
 ├── media/                 # verschlüsselte Aufzeichnungen (tools/media_crypt.py), im öffentlichen Repo, nur mit dem lokalen Schlüssel lesbar
 ├── plaene/                # Pläne und Ziele (Index plaene/README.md, Ziele plaene/ziele.md); je Vorhaben ein Ordner, z. B. kamera_fahrverhalten/ (Plan für die Session mit Kamera, prototypen/ = getesteter Code, nicht Teil von tests/, ergebnisse/ = Berichte)
 ├── docs/                  # dauerhafte Dokumentation (Regelwerk 2027, Regelprüfung der Simulation, Verbote, perfekter Lauf mit Stand, historische Labyrinthe, Recherche), Einstieg docs/README.md
@@ -208,7 +213,7 @@ Die Entscheidungen, Messungen und der Stand je Bereich stehen in eigenen Dateien
 | [simulation.md](docs/projekt/simulation.md) | Webseiten-Simulation, Fahrphysik mit dem echten Fahrcode, Anpassung an die Wirklichkeit, Zufallslabyrinthe, Lauf-Regeln, JSON-Format | Änderungen an `simulation/`, Simulationsläufe, neue Labyrinthe |
 | [fahrcode.md](docs/projekt/fahrcode.md) | `RealRobot`: Lenkung, Haltepunkt, Drehen, Zentrieren, Rückwärts, Rückzug, Wandkontakt, Encoder-Filter, Drift, Ultraschall-Ausfall | Änderungen an `hardware/robot.py`, `steering.py`, `drive_math.py` |
 | [gyro.md](docs/projekt/gyro.md) | MPU-6050: Einbau, Einmessen, Nutzung beim Drehen und Geradeausfahren, Simulationsvergleich | Gyro, Drehgenauigkeit, Richtung halten |
-| [sensoren.md](docs/projekt/sensoren.md) | Ultraschall- und Farbsensor-Kalibrierung und -Erkennung, Kamera vorne und ihre Aufzeichnung | Sensoren, Kalibrieren, `vision/` |
+| [sensoren.md](docs/projekt/sensoren.md) | Ultraschall- und Farbsensor-Kalibrierung und -Erkennung, Kamera vorne, ihre Aufzeichnung und die Kamera als Bewegungssinn (`CAM_ASSIST`) | Sensoren, Kalibrieren, `vision/`, `hardware/vision_link.py` |
 | [programm.md](docs/projekt/programm.md) | `main.py`-Ablauf, Dienste, Taster, Lüfter, Aufzeichnung und Nachrechnen, WLAN, Akku, Webseite (Gestaltung), verschlüsselte Aufzeichnungen | `main.py`, `web/`, `hardware/run_log.py`, `tools/`, Betrieb |
 | [regelwerk.md](docs/projekt/regelwerk.md) | Regelwerk 2027 (Final) und 2026: Kachelmaß, Licht, Exit, Punkte, Felder, Floating Tiles | Regelfragen, Punkte, Feldgröße |
 | [qualitaet.md](docs/projekt/qualitaet.md) | Aufteilung in Module, Robustheit/Ausfallsicherheit, Durchsichten und behobene Funde, Effizienz und Sprachwahl | vor größeren Umbauten, Fehlersuche, „war das schon mal“ |

@@ -8,6 +8,7 @@ und muss sich deshalb übertragen lassen (Klasse oder Funktion auf Modulebene, f
 der Roboter normal weiter (Warnung in `warning`).
 """
 import base64
+import collections
 import io
 import logging
 import multiprocessing
@@ -17,7 +18,8 @@ import threading
 import time
 
 import config
-from vision.analysis import Analyzer
+from vision.analysis import Analyzer, gray_of
+from vision.egomotion import probe as ego_probe
 from vision.recording import CamRecorder, cam_path, free_mb
 
 log = logging.getLogger("vision")
@@ -147,6 +149,7 @@ class _CameraLoop:
         self.rec_due = 0.0
         self.frames = 0
         self.quit = False
+        self.prev_gray = None                   # (Graubild, Aufnahmezeit) des letzten Bildes für die Bewegungsprobe
         self.parent = multiprocessing.parent_process()
 
     def control(self, ctrl):
@@ -187,8 +190,24 @@ class _CameraLoop:
         return {"on": r is not None, "frames": r.frames if r else 0, "dropped": r.dropped if r else 0,
                 "warning": r.warning if r else None}
 
-    def status(self, det=None):
-        self.send("status", {"frames": self.frames, "warning": self.warning, "det": det, "rec": self.rec_info()})
+    def status(self, det=None, probe=None):
+        self.send("status", {"frames": self.frames, "warning": self.warning, "det": det, "rec": self.rec_info(), "probe": probe})
+
+    def ego_probe(self, small, t_capture: float) -> dict | None:
+        """Bewegungsprobe aus dem Bildpaar (letztes und jetziges Bild), nur mit CAM_ASSIST >= 1. Die Zeit zwischen den Bildern ist die der
+        Aufnahme (die Schleife läuft im Debug-Modus mit Vollbildern unregelmäßig). Fehler hier dürfen die Bildschleife nicht stören."""
+        if config.CAM_ASSIST < 1:
+            self.prev_gray = None
+            return None
+        gray = gray_of(small.astype("float32", copy=False))
+        prev, self.prev_gray = self.prev_gray, (gray, t_capture)
+        if prev is None or t_capture - prev[1] <= 0:
+            return None
+        try:
+            return ego_probe(prev[0], gray, t_capture, t_capture - prev[1])
+        except Exception:                       # noqa: BLE001
+            log.exception("Kamera: Bewegungsprobe")
+            return None
 
     def run(self, ctrl):
         analyzer = Analyzer()
@@ -209,6 +228,7 @@ class _CameraLoop:
                 want_full = recorder is not None and now >= self.rec_due
                 small, full = source.capture(want_full)
                 t0 = time.monotonic()
+                probe = self.ego_probe(small, t0)
                 det = analyzer.analyse(small)
                 load_ms = (time.monotonic() - t0) * 1000
                 self.frames += 1
@@ -218,7 +238,7 @@ class _CameraLoop:
                     recorder.submit(recorder.rec.now(), full, det)
                 if t0 - fps_t >= 2.0:
                     fps, fps_t, fps_n = fps_n / (t0 - fps_t), t0, 0
-                self.status(det)                    # auch Lebenszeichen für den Aufpasser
+                self.status(det, probe)             # auch Lebenszeichen für den Aufpasser
                 if t0 - last_sent >= config.CAM_PUBLISH_S and self.wanted():
                     last_sent = t0
                     jpeg = self.encode(small, config.CAM_JPEG_QUALITY)
@@ -264,6 +284,7 @@ class CameraFeed:
         self.frames = 0
         self.restarts = 0                        # so oft wurde der Prozess neu gestartet
         self.rec_warning: str | None = None
+        self._probes: collections.deque = collections.deque(maxlen=config.CAM_PROBE_MAX)    # Bewegungsproben für `poll` (CAM_ASSIST >= 1)
         self._ctx = multiprocessing.get_context("spawn")    # frischer Interpreter: erbt keine Threads und Sperren des Roboterprogramms
         self._wanted = self._ctx.Value("b", 0, lock=False)
         self._lock = threading.Lock()
@@ -285,6 +306,17 @@ class CameraFeed:
     def start(self):
         self._thread = threading.Thread(target=self._supervise, name="camera", daemon=True)
         self._thread.start()
+
+    def poll(self) -> dict | None:
+        """Die älteste noch nicht abgeholte Bewegungsprobe (vision/egomotion.py `probe`), jede genau einmal; zu alte (älter als
+        CAM_PROBE_MAX_AGE_S, z.B. nach einem Neustart des Prozesses) werden verworfen. None: keine neue Probe."""
+        while True:
+            try:
+                probe = self._probes.popleft()
+            except IndexError:
+                return None
+            if time.monotonic() - probe["ct"] <= config.CAM_PROBE_MAX_AGE_S:
+                return probe
 
     def wait_ready(self, timeout: float) -> bool:
         """Warten, bis das erste Bild ausgewertet ist (für Tests und Werkzeuge)."""
@@ -448,6 +480,8 @@ class CameraFeed:
             if data["det"] is not None:
                 self.detections = data["det"]
                 self._ready.set()
+            if data.get("probe") is not None:
+                self._probes.append(data["probe"])
             self.warning = data["warning"]      # auch die Meldung „neu gestartet“ verschwindet, sobald die Kamera wieder liefert
             with self._lock:
                 if self._rec_cmd is not None:

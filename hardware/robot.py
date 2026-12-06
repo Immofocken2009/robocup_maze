@@ -27,6 +27,7 @@ from hardware.gyro import GAP
 from hardware.motors import Motors
 from hardware.steering import STEER_TEXT, HeadingEstimate, Steering, _clamp, fit_slope  # noqa: F401
 from hardware.ultrasonic import NAMES, Ultrasonic
+from hardware.vision_link import JudgeFeed
 from navigation.maze_map import TileType
 from navigation.robot_interface import MoveResult, MoveStatus, RobotInterface
 
@@ -62,11 +63,16 @@ class _HoldClock:
 
 class RealRobot(RobotInterface):
     def __init__(self, motors: Motors, ultrasonic: Ultrasonic, color: ColorSensor,
-                 on_change: Callable[[], None] | None = None, clock=time, settings_file=None, gyro=None):
+                 on_change: Callable[[], None] | None = None, clock=time, settings_file=None, gyro=None, vision=None):
         self.motors = motors
         self.us = ultrasonic
         self.color = color
         self.gyro = gyro        # hardware/gyro.py oder None (ohne Gyro: Drehen nach Encoder, Schrägstand aus den Seitenwänden)
+        # Kamera als Bewegungssinn (CAM_ASSIST, hardware/vision_link.py): vision = VisionLink oder None (dann ändert sich nichts am Fahren und
+        # es gibt keine zusätzlichen aufgezeichneten Aufrufe)
+        self.judge_feed = JudgeFeed(vision) if vision is not None else None
+        self._cam_state = "ok"          # letztes Urteil des Prüfers (für die Spur und den Rückzug früher)
+        self._cmd_dps: tuple[float, float] | None = None    # letzter Motorbefehl (links, rechts), None = stromlos
         self.on_change = on_change or (lambda: None)   # nach jeder Änderung (Anzeige, wird gedrosselt)
         self.trace = lambda what, **values: None        # jeder Rechenschritt (Aufzeichnung, hardware/run_log.py)
         self.clock = clock      # monotonic() und sleep(); die Simulation gibt ihre Sim-Uhr hinein
@@ -133,6 +139,8 @@ class RealRobot(RobotInterface):
             cm = measure(side)
             if not self._polling:
                 self._echo_seen(side, cm)
+                if side == "front" and self.judge_feed is not None:
+                    self.judge_feed.note_front(cm)
             return cm
         self.us.measure = watched
 
@@ -176,6 +184,7 @@ class RealRobot(RobotInterface):
         self.floor = None
         self.blind_streak = 0
         self.echo_watch.reset()
+        self._judge_reset()
         self.rear_free_cm = None
         self.front_free_cm = None
         self._front_fresh = None
@@ -192,6 +201,7 @@ class RealRobot(RobotInterface):
         (Wandmessung, Raum hinten/vorne, Abstand vorne vom Kachelende). Sonst nutzt das Zentrieren vor der Drehung Messwerte der
         alten Kachel und einen alten Rückraum. `blind_streak` bleibt (der Sensorausfall hängt nicht vom Ort ab)."""
         self._wall_values = None
+        self._judge_reset()
         self.rear_free_cm = None
         self.front_free_cm = None
         self._front_fresh = None
@@ -205,6 +215,7 @@ class RealRobot(RobotInterface):
         """Nach einem unerwarteten Fehler mitten in einer Aktion: Motoren aus, die Werte der abgebrochenen Aktion gelten nicht mehr
         (wie `relocated`, aber die Gyro-Sollrichtung bleibt: niemand hat ihn umgesetzt)."""
         self._float()
+        self._judge_reset()
         self._wall_values = None
         self.rear_free_cm = None
         self.front_free_cm = None
@@ -527,6 +538,9 @@ class RealRobot(RobotInterface):
             # CONTACT_ANGLE_DEG wegdrehen. 2. Rückzug: ganz zurück zur sicheren Stelle (Fahrtbeginn, der Weg ist frei befahren), neu
             # messen, anders wegdrehen. Danach beginnen Lenkung, Schrägstand-Schätzung und Wächter von vorn.
             touching = steering.sticking(travelled)
+            if not slipping and self._cam_stuck():          # Kamera: Ketten laufen, Roboter steht (CAM_ASSIST >= 2): derselbe Rückzug, nur früher
+                slipping = True
+                self.trace("kamera_festgefahren", gefahren=travelled)
             if (touching or slipping) and tries < config.CONTACT_MAX_TRIES:
                 tries += 1
                 arrived = None                          # Messung der verworfenen Ankunft gilt nach dem Rückzug nicht mehr
@@ -574,6 +588,7 @@ class RealRobot(RobotInterface):
                 if front is not None and last_grid is not None and not full:   # der Abstand vor der Fahrt bleibt Bezug der
                     front_hist.append((0.0, front))                                # Fortschrittsprüfung am Ende
                 slipping = False
+                self._judge_reset()
                 if full:                                # an der sicheren Stelle neu messen: Abstand vorne und Haltepunkt
                     front = self.us.median_fast("front")
                     last_grid = stop_distance(front, base)
@@ -921,6 +936,7 @@ class RealRobot(RobotInterface):
     def _begin(self, action: str):
         """Neue Aktion: Der Explorer hat die letzte schon in seine Position übernommen."""
         self._check()
+        self._judge_reset()
         self.motion = None
         self.set_action(action)
 
@@ -936,6 +952,7 @@ class RealRobot(RobotInterface):
             self._float()
             raise RunStopped if reason == "stop" else LackOfProgress
         self._gyro_tick()
+        self._vision_tick()
         if self.started_at is not None and self.time() >= config.TIME_LIMIT_S:
             self._float()
             raise TimeUp
@@ -945,11 +962,37 @@ class RealRobot(RobotInterface):
     def _dps(self, left: float, right: float):
         self._powered = True
         self._moved_since_yaw = True
+        self._cmd_dps = (left, right)
         self.motors.set_dps(left, right)
 
     def _float(self):
         self._powered = False
+        self._cmd_dps = None
         self.motors.float()
+
+    # --- Kamera als Bewegungssinn --------------------------------------------------
+
+    def _vision_tick(self):
+        """Konsistenzprüfer fortführen (nur mit Kamera, CAM_ASSIST >= 1): neue Probe, Encoder, Gyro und Befehl ergeben das Urteil. Ändert es sich,
+        steht es in der Spur `bewegung_urteil`. Ohne Kamera passiert hier nichts (keine Aufrufe, keine Spur)."""
+        feed = self.judge_feed
+        if feed is None:
+            return
+        verdict = feed.tick(self.encoders, self.yaw, self._cmd_dps)
+        if verdict.state != self._cam_state:
+            self._cam_state = verdict.state
+            self.trace("bewegung_urteil", zustand=verdict.state, seit=verdict.since, beleg=verdict.evidence)
+
+    def _judge_reset(self):
+        """Prüfer neu beginnen lassen (neue Aktion, nach einem Rückzug, nach dem Umsetzen): ein noch gültiges Urteil löste sonst sofort wieder aus."""
+        if self.judge_feed is not None:
+            self.judge_feed.reset()
+            self._cam_state = "ok"
+
+    def _cam_stuck(self) -> bool:
+        """Stufe 2 (CAM_ASSIST >= 2): Die Kamera sagt „festgefahren“ (Ketten laufen, der Roboter steht), während er vorwärts fährt."""
+        return (self.judge_feed is not None and config.CAM_ASSIST >= 2 and self._cam_state == "festgefahren"
+                and self._cmd_dps is not None and min(self._cmd_dps) > 0)
 
     def _gyro_tick(self):
         """Gyro abfragen (bei jedem Schleifendurchlauf, FIFO höchstens ca. 2 s alt). Fällt es aus, fährt er wie ohne Gyro weiter."""

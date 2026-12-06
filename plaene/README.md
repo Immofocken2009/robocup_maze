@@ -7,7 +7,7 @@ angelegt („einen neuen Ordner, wo Pläne und Ziele hinterlegt werden“). Er i
 | Datei / Ordner | Inhalt | Status |
 |---|---|---|
 | [ziele.md](ziele.md) | Übergeordnete Ziele mit Kennzahlen (woran wir merken, ob wir besser werden) | laufend |
-| [kamera_fahrverhalten/](kamera_fahrverhalten/README.md) | Kamera nutzen, um das Fahrverhalten zu verbessern: Festfahren, Verhaken beim Abbiegen, Rutschen, Schrägstand erkennen und beheben; Experimente und Anleitung für eine Session **mit** Kamerazugriff | läuft: Prüfer, Bildauswertung, `SimCamera`, Versuchswerkzeug gebaut (2026-12-03), noch nicht im Fahrcode, keine echten Bilder ausgewertet |
+| [kamera_fahrverhalten/](kamera_fahrverhalten/README.md) | Kamera nutzen, um das Fahrverhalten zu verbessern: Festfahren, Verhaken beim Abbiegen, Rutschen, Schrägstand erkennen und beheben; Experimente und Anleitung für eine Session **mit** Kamerazugriff | läuft: Prüfer, Bildauswertung, `SimCamera`, Versuchswerkzeug gebaut und (Stufen S1/S2, `CAM_ASSIST`, Standard 0) in den Fahrcode eingebaut (2026-12-03); Stufe 3 offen, keine echten Bilder ausgewertet, am Roboter nie gelaufen |
 
 ## Regeln für diesen Ordner
 

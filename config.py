@@ -380,6 +380,13 @@ CAM_HANG_S = 10.0           # Kamera-Prozess meldet sich so lange nicht (hängt)
 CAM_START_S = 20.0          # so lange darf der Kamera-Prozess zum Starten brauchen (Interpreter, numpy, picamera2 laden)
 CAM_REC_MIN_FREE_MB = 2000  # weniger freier Platz auf der Karte: nicht (mehr) aufzeichnen, Warnung
 CAM_MOTION_MIN = 1.5        # mittlere Bildänderung (0-255) ab der „bewegt sich“ gilt
+# Kamera als Bewegungssinn (Plan plaene/kamera_fahrverhalten, Stufen S1-S3, Beschreibung in docs/projekt/sensoren.md)
+CAM_ASSIST = 0              # 0 = aus (Verhalten wie ohne Kamera, nichts neu aufgezeichnet), 1 = Prüfer läuft mit und meldet (Spur "bewegung_urteil"),
+                            # 2 = „festgefahren“ löst den vorhandenen Rückzug früher aus; 3 (neue Rückzugsarten) ist noch nicht gebaut
+CAM_RATE_WINDOW_S = 0.2     # Fenster, über das die Raten (Encoder, Gyro, Kamera) für den Prüfer gemittelt werden
+CAM_STALE_POLLS = 200       # so viele Abfragen in Folge ohne neue Probe: Kamera schweigt, der Prüfer beginnt neu und behauptet nichts
+CAM_PROBE_MAX = 64          # höchstens so viele Proben wartend im Aufpasser (ältere werden verworfen)
+CAM_PROBE_MAX_AGE_S = 0.5   # eine Probe, die älter ist, wird beim Abholen verworfen (z.B. nach einem Neustart des Kamera-Prozesses)
 
 # --- Roboterprogramm (main.py) -------------------------------------------------
 ROBOT_LINK_URL = f"ws://localhost:{WEB_PORT}/robot"   # dorthin schickt main.py seine Daten

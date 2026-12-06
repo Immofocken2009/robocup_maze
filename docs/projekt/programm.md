@@ -56,7 +56,7 @@ Ablauf von main.py, Dienste, Lüfter, Aufzeichnung und Nachrechnen, WLAN, Akku, 
     Zeitschätzung), der Zustand wie auf der Webseite (alle `ROBOT_PUBLISH_S`), Ereignisse, Fehler mit Traceback.
   - **Nachrechnen:** `python3 -m tools.replay_run [Datei]` lässt den echten Code mit den aufgezeichneten
     Eingängen nochmal laufen und vergleicht jeden Motorbefehl und Rechenwert (meldet die erste Abweichung).
-    Dafür laufen alle Zeiten des Fahrcodes über die austauschbare Uhr (auch das Bodenmessen im Stand).
+    Dafür laufen alle Zeiten des Fahrcodes über die austauschbare Uhr (auch das Bodenmessen im Stand). Mit `CAM_ASSIST` ≥ 1 kommt der Eingang `vision.poll` dazu (nur Treffer, Aufrufnummer als Argument; Kopf `vision`), siehe `sensoren.md`.
   - **Anschauen:** Webseite, dritter Reiter „Aufzeichnung“: Lauf auswählen, Zeitleiste (abspielen, spulen,
     Aktion vor/zurück), Karte, Werte und Rechnung zum Zeitpunkt, Diagramme, Rohdaten um den Zeitpunkt, Download.
 - **Netzwerk / WLAN über die Webseite** (entschieden 2026-11-04, Vorgabe Projektinhaber: WLAN-Verbindungen anlegen,
