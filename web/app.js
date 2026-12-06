@@ -3,7 +3,7 @@
 
 // --- Ansicht wechseln ------------------------------------------------------------------
 
-const VIEWS = { robot, sim, log: logView, net, set: settings };
+const VIEWS = { robot, sim, log: logView, net, set: settings, ann: annotate };
 
 function showView(name) {
   view = name;
@@ -16,6 +16,7 @@ function showView(name) {
   if (name === "log") logView.shown();
   if (name === "net") net.shown(); else net.hide();
   if (name === "set") settings.shown();
+  if (name === "ann") annotate.shown();
 }
 
 for (const v of Object.keys(VIEWS)) $(`tab-${v}`).addEventListener("click", () => showView(v));
@@ -37,6 +38,7 @@ sim.init();
 logView.init();
 net.init();
 settings.init();
+annotate.init();
 let savedView = null;
 try { savedView = localStorage.getItem("view"); } catch (_) { /* egal */ }
 showView(savedView !== null && Object.hasOwn(VIEWS, savedView) ? savedView : "robot");

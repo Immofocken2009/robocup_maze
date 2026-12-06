@@ -48,7 +48,7 @@
      Python-Modul in `web/`; Tests je Modul eine Datei, gemeinsame Nachbauten in `tests/fakes.py`. Wer eine Funktion in ein anderes
      Modul verschiebt, lässt den Namen am alten Ort importierbar (Re-Export mit `# noqa: F401`), damit andere Agenten nichts anpassen müssen.
    - **Jeder Agent prüft selbst:** `python3 -m pyflakes <seine Dateien>` und die Tests seines Moduls (`python3 -m unittest tests.test_xyz`);
-     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 534 Tests, ca. 30 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 110 s) und bei
+     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 545 Tests, ca. 30 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 110 s) und bei
      Änderungen an `web/` den Browser-Test (siehe Befehle). Die Tests laufen auch ohne Pi: `brickpi3`, `lgpio`, `smbus2` werden
      optional importiert (fehlen sie, schlägt erst das Anlegen der Hardware-Objekte fehl, auf dem Pi ändert sich nichts).
    - **Nachrechnen bleibt 1:1:** Reihenfolge und Inhalt der Hardware-Aufrufe (`clock`, `motors`, `us`, `color`) und der `trace`-Aufrufe
@@ -168,6 +168,7 @@ robocup/
 │   ├── recordings.py      #   Ansicht „Aufzeichnung“: Läufe aus logs/ aufbereiten, /api/runs
 │   ├── network.py         #   Reiter „Netzwerk“: WLAN über nmcli, /api/network
 │   ├── settings.py        #   Reiter „Einstellungen“: Lenkwerte, /api/settings
+│   ├── annotations.py     #   Reiter „Einzeichnen“: Kamerabilder aus logs/ ausliefern, Einzeichnungen speichern (data/annotationen.json), /api/annot/*
 │   ├── index.html         #   lädt die Skripte in dieser Reihenfolge (gewöhnliche Skripte, kein Modulsystem):
 │   ├── common.js          #   Hilfsfunktionen, Verbindung, Farben, MapCanvas, PoseAnim, setRows
 │   ├── view_robot.js      #   Ansicht „Roboter“
@@ -175,6 +176,7 @@ robocup/
 │   ├── view_log.js        #   Ansicht „Aufzeichnung“ (Chart, logView)
 │   ├── view_net.js        #   Reiter „Netzwerk“ (netApi, net)
 │   ├── view_settings.js   #   Reiter „Einstellungen“ (benutzt netApi aus view_net.js)
+│   ├── view_annotate.js   #   Reiter „Einzeichnen“ (Wandfuß, senkrechte Kanten, Nähte auf Kamerabilder zeichnen; benutzt netApi)
 │   ├── app.js             #   nur noch Verdrahtung: VIEWS, showView, Start
 │   └── style.css
 ├── tools/                 # Testprogramme (Motoren, Sensoren, Farbkalibrierung), calibrate_ultrasonic.py
@@ -185,13 +187,13 @@ robocup/
 │                          #   fakes.py (nachgebaute Hardware und SimClock, kein Testmodul), parallel.py (alle Tests parallel starten,
 │                          #   kein Testmodul), test_robot.py (RealRobot: vorwärts, Taster,
 │                          #   Einstellungen, blind), test_steering.py, test_centering.py, test_hardware.py (Motors.float,
-│                          #   Kalibrierprogramme, call.py), test_run_log.py, test_recordings.py, test_network.py,
+│                          #   Kalibrierprogramme, call.py), test_run_log.py, test_recordings.py, test_network.py, test_annotations.py,
 │                          #   test_vision.py, test_vision_ego.py, test_motion_judge.py, test_vision_link.py, test_sim_camera.py, test_cam_experiment.py, test_gyro.py, test_sim_hardware.py, test_explorer.py, test_pathfinding.py, test_maze_map.py, test_maze_generator.py, test_fan.py
 ├── media/                 # verschlüsselte Aufzeichnungen (tools/media_crypt.py), im öffentlichen Repo, nur mit dem lokalen Schlüssel lesbar
 ├── plaene/                # Pläne und Ziele (Index plaene/README.md, Ziele plaene/ziele.md); je Vorhaben ein Ordner, z. B. kamera_fahrverhalten/ (Plan für die Session mit Kamera, prototypen/ = getesteter Code, nicht Teil von tests/, ergebnisse/ = Berichte)
 ├── docs/                  # dauerhafte Dokumentation (Regelwerk 2027, Regelprüfung der Simulation, Verbote, perfekter Lauf mit Stand, historische Labyrinthe, Recherche), Einstieg docs/README.md
 │   └── projekt/           #   Umsetzungsentscheidungen nach Bereich (Index in CLAUDE.md): explorer, simulation, fahrcode, gyro, sensoren, programm, regelwerk, qualitaet, offen
-├── data/                  # Kalibrierwerte (colors.json, ultrasonic.json), Einstellungen der Webseite (settings.json)
+├── data/                  # Kalibrierwerte (colors.json, ultrasonic.json), Einstellungen der Webseite (settings.json), Einzeichnungen (annotationen.json)
 └── logs/                  # Aufzeichnungen der echten Läufe (ein Lauf = eine .jsonl.gz-Datei, nicht in Git)
 ```
 
@@ -250,7 +252,7 @@ Weitere Dokumente: [docs/README.md](docs/README.md) (Regelwerk-Analyse, perfekte
   `python3 -m unittest discover -s tests` (auch ohne Pi; ein Modul: `python3 -m unittest tests.test_steering`)
 - Stil/Importe prüfen: `python3 -m pyflakes *.py hardware navigation simulation web tools tests` (meldet nur die beabsichtigten
   Re-Exporte in `web/server.py`)
-- Webseite nach Änderungen an `web/` prüfen: `python3 -m web.server --port 8790` starten, Seite im Browser laden, alle fünf
+- Webseite nach Änderungen an `web/` prüfen: `python3 -m web.server --port 8790` starten, Seite im Browser laden, alle sechs
   Reiter anklicken, Browser-Konsole ohne `ReferenceError`/`TypeError` (ohne nmcli sind 503 von `/api/network` normal).
 - Lauf nachrechnen: `python3 -m tools.replay_run` (neueste Aufzeichnung) oder `python3 -m tools.replay_run logs/<Datei>`,
   alles als Text: `--text`

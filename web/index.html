@@ -15,6 +15,7 @@
       <button type="button" role="tab" id="tab-log" aria-controls="view-log" aria-selected="false">Aufzeichnung</button>
       <button type="button" role="tab" id="tab-net" aria-controls="view-net" aria-selected="false">Netzwerk</button>
       <button type="button" role="tab" id="tab-set" aria-controls="view-set" aria-selected="false">Einstellungen</button>
+      <button type="button" role="tab" id="tab-ann" aria-controls="view-ann" aria-selected="false">Einzeichnen</button>
     </nav>
     <span id="conn" class="conn">Verbinde …</span>
   </header>
@@ -401,12 +402,17 @@
     </main>
   </div>
 
+  <div id="view-ann" class="layout" role="tabpanel" aria-labelledby="tab-ann" hidden>
+    <main class="stage" id="an-root"></main>
+  </div>
+
   <script src="common.js"></script>
   <script src="view_robot.js"></script>
   <script src="view_sim.js"></script>
   <script src="view_log.js"></script>
   <script src="view_net.js"></script>
   <script src="view_settings.js"></script>
+  <script src="view_annotate.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

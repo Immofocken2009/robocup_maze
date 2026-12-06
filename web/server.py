@@ -28,12 +28,13 @@ from web.network import parse_networks, split_terse, wifi_security, run_command 
 from web.api import _finite  # noqa: F401
 from web.recordings import Recording, Recordings, add_run_routes  # noqa: F401
 from web.settings import settings_save, settings_get, settings_state, add_settings_routes  # noqa: F401
+from web.annotations import add_annotation_routes  # noqa: F401
 from web.sim_session import SimSession, RobotRelay  # noqa: F401
 
 WEB_DIR = Path(__file__).resolve().parent
 log = logging.getLogger("web")
 STATIC_FILES = ("index.html", "style.css", "common.js", "view_robot.js", "view_sim.js", "view_log.js",
-                "view_net.js", "view_settings.js", "app.js")   # Reihenfolge der Skripte wie in index.html
+                "view_net.js", "view_settings.js", "view_annotate.js", "app.js")   # Reihenfolge der Skripte wie in index.html
 
 
 # --- HTTP / WebSocket ---------------------------------------------------------
@@ -162,6 +163,7 @@ def main():
     add_run_routes(app)
     add_network_routes(app)
     add_settings_routes(app)
+    add_annotation_routes(app)
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
 

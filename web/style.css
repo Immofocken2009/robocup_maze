@@ -377,3 +377,56 @@ canvas.cam { width: 100%; height: auto; aspect-ratio: 4 / 3; background: var(--i
 .camwrap:fullscreen canvas.cam { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; }
 
 .bad { color: var(--red); }
+
+/* --- Einzeichnen --- */
+/* --- Einzeichnen (Wandlinien in Kamerabilder) ------------------------------- */
+
+#view-ann { grid-template-columns: minmax(0, 1fr); }
+
+:root {
+  --an-wall: #ff8a1f;
+  --an-edge: #1fb6d4;
+  --an-seam: #e8458b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --an-wall: #ffa94d;
+    --an-edge: #4dd4ea;
+    --an-seam: #f783ac;
+  }
+}
+
+.an-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .8rem; }
+.an-row > .inline { gap: .4rem; }
+.an-progress { font-weight: 600; }
+.an-tool { display: inline-flex; align-items: center; gap: .45rem; }
+.an-tool::before {
+  content: "";
+  width: .7rem;
+  height: .7rem;
+  border-radius: 2px;
+  background: var(--an-c, var(--muted));
+}
+.an-tool[aria-pressed="true"] { background: var(--control-hover); border-color: var(--ink); }
+.an-wrap { width: 100%; }
+#an-canvas {
+  display: block;
+  margin: 0 auto 0 0;
+  background: var(--unknown);
+  border: 1px solid var(--rule);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#an-canvas.an-cross { cursor: crosshair; }
+#an-canvas.an-erase { cursor: pointer; }
+.an-info { margin: .7rem 0 .2rem; }
+.an-status { min-height: 1.4em; }
+.an-status.an-err { color: var(--red); }
+.an-help { margin: .6rem 0 0; }
+.an-export { margin-left: auto; }
+
+@media (max-width: 700px) {
+  .an-row { gap: .4rem .7rem; }
+  .an-export { margin-left: 0; }
+}

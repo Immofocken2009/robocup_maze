@@ -91,6 +91,15 @@ Ablauf von main.py, Dienste, Lüfter, Aufzeichnung und Nachrechnen, WLAN, Akku, 
   die **Motorleistung in % pro Kette** (vom BrickPi3, kein echter Stromwert). Ein Strommodul
   (z.B. INA226) wurde angeboten, ist aber vorerst nicht gewünscht.
 
+## Reiter „Einzeichnen“ (2026-12-06, Vorgabe Projektinhaber)
+
+- Sechster Reiter: Kamerabilder der Läufe (`logs/<Lauf>.cam`) anzeigen und von Hand Wandfuß (Linienzug), senkrechte Kanten, Kachelnähte einzeichnen, dazu Markierungen „kein Wandfuß sichtbar“, „offener Raum“,
+  „unscharf“, „dunkel“. Zweck: echte Wahrheit, um `vision/analysis.py` zu messen und die `CAM_*`-Schwellen zu eichen (Analyse `plaene/kamera_fahrverhalten/06_annotation_und_modell.md`).
+- Code: `web/annotations.py` (Pfade `/api/annot/runs`, `frames`, `image` (verkleinertes JPEG, Breite `w`), `item` (GET/POST), `export`), `web/view_annotate.js`, Reiter und Container in `index.html`, Stil am Ende von `style.css`.
+  Koordinaten gelten in einem Bezugsbild 320x240. Gespeichert wird in `data/annotationen.json` (Schlüssel `<Lauf>#<Bildnummer>`, atomar geschrieben; leere Einzeichnung löscht den Eintrag), nur Koordinaten, keine Bilder.
+  Bedienung: Werkzeuge 1–4 (Wandfuß, Kante, Naht, Radieren), Enter beendet den Linienzug, Strg+Z, ←/→ blättern, N = nächstes ohne Einzeichnung; speichert selbstständig.
+- Tests `tests/test_annotations.py` (11, mit nachgebautem Lauf). Am echten Browser geprüft (Bild laden, zeichnen, speichern, löschen); Touch und Dunkelmodus nicht ausführlich.
+
 ## Aufzeichnungen verschlüsselt ins Repo (2026-12-01, Vorgabe Projektinhaber)
 
 - Bei **jedem Commit** legt der lokale Git-Hook `.git/hooks/pre-commit` (liegt nicht im Repo, bei Neuklon neu einrichten: er ruft `python3 -m tools.media_crypt upload`
