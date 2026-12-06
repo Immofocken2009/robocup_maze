@@ -49,6 +49,20 @@ class AnalysisTest(unittest.TestCase):
         self.assertGreater(edges[0]["bearing"], 10)          # rechts der Fahrtrichtung
         self.assertEqual(det["lines"], [])                   # keine waagerechte Kante
 
+    def test_slanted_edge_found(self):
+        # Kante, die unten weiter rechts liegt: x = 150 + 0.2 * y
+        det = Analyzer().analyse(image(lambda y, x: np.where(x < 150 + 0.2 * y, 200, 90)))
+        edges = det["vertical_edges"]
+        self.assertEqual(len(edges), 1)
+        self.assertAlmostEqual(edges[0]["slope"], 0.2, delta=0.04)
+        self.assertAlmostEqual(edges[0]["x"] + edges[0]["slope"] * (120 - 0.35 * 240), 150 + 0.2 * 120, delta=4)
+
+    def test_blurry_image_gets_no_lines(self):
+        # weicher Verlauf statt scharfer Kante: Laplace-Varianz weit unter der Grenze
+        det = Analyzer().analyse(image(lambda y, x: 90 + 110 * np.clip((x - 200) / 80.0, 0, 1)))
+        self.assertTrue(det["blurry"])
+        self.assertEqual((det["vertical_edges"], det["lines"]), ([], []))
+
     def test_detections_are_json_serializable(self):
         """Die Auswertung geht als JSON an die Webseite und ins Lauf-Log: keine numpy-Zahlen im Ergebnis."""
         import json

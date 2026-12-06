@@ -83,10 +83,11 @@ const robot = {
       g.beginPath(); g.moveTo(l.x0, l.y0); g.lineTo(l.x1, l.y1); g.stroke();
       label(`Boden/Wand ${l.angle}°`, (l.x0 + l.x1) / 2 - 30, (l.y0 + l.y1) / 2 + 4, "#ffd23f");
     }
-    // senkrechte Kanten (Wandende, Ecke)
+    // Kanten (Wandende, Ecke), auch leicht schräg: x gilt für die Zeile 35 % der Bildhöhe
     for (const e of d.vertical_edges) {
       g.strokeStyle = "#4cc9f0";
-      g.beginPath(); g.moveTo(e.x, e.y0); g.lineTo(e.x, e.y1); g.stroke();
+      const sl = e.slope || 0, ref = 0.35 * d.h;
+      g.beginPath(); g.moveTo(e.x + sl * (e.y0 - ref), e.y0); g.lineTo(e.x + sl * (e.y1 - ref), e.y1); g.stroke();
       label(`Kante ${e.bearing > 0 ? "+" : ""}${e.bearing}°`, e.x + 3, e.y0, "#4cc9f0");
     }
     // Boden vor dem Roboter
@@ -96,7 +97,8 @@ const robot = {
     label("Boden", p.x0, p.y0 - 16, "#fff");
     // Hinweise oben links
     if (d.dark) label("zu dunkel", 4, 4, "#ff6b6b");
-    label(d.moving ? "Bild bewegt sich" : "Bild steht", 4, d.dark ? 22 : 4, d.moving ? "#80ed99" : "#aaa");
+    else if (d.blurry) label("unscharf", 4, 4, "#ff6b6b");
+    label(d.moving ? "Bild bewegt sich" : "Bild steht", 4, d.dark || d.blurry ? 22 : 4, d.moving ? "#80ed99" : "#aaa");
   },
 
   setLink(connected) {

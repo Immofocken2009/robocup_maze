@@ -126,3 +126,18 @@ Am besten passt es ins Projekt als **Erweiterung von V9** (03): offline trainier
 - Ob die Vollbilder verkleinert die gespeicherten `det` reproduzieren, ist offen.
 - Ob Bodenfarben in den Aufnahmen vorkommen, ist offen.
 - Der Grund für den Widerspruch „0 von 400“ zu 88 von 728 Kanten ist offen.
+
+## Eichung an den ersten 100 Einzeichnungen (2026-12-06)
+
+Ein Lauf (`2026-12-01_15-10-03`), 100 Bilder: 66 mit Wandfuß, 34 als „kein Wandfuß“ und „unscharf“ markiert; 121 Kanten (119 schräg), 41 Nähte. Ausgewertet auf dem 320×240-Bild, Treffer bei höchstens 8 px (und 8 Grad) Abstand.
+
+| Stand | Wandfuß gefunden | Linie in „leeren“ Bildern | Kanten gefunden |
+|---|---|---|---|
+| vorher (`CAM_GRAD_MIN` 18, nur senkrecht) | 29 von 66 | 2 von 34 | 7 von 121 (6 %) |
+| jetzt (Sprung 4 bzw. 5, schräg, Unschärfegrenze 2,5) | 57 von 66 | 9 von 34 | 102 von 121 (84 %), 35 % der gemeldeten ohne Gegenstück |
+
+- Der Abstand zur eingezeichneten Wandfußlinie liegt unabhängig von den Schwellen bei etwa 1,4 px (Median).
+- Die „falschen“ Linien liegen fast alle in unscharfen Bildern (Bewegungsunschärfe, Drehung). Eine Qualität der Linie (Kontrast, Stetigkeit) trennt sie nicht, die Schärfe des Bildes schon: Varianz des Laplace-Bildes, AUC 0,90. Deshalb `CAM_BLUR_LAPVAR`: darunter keine Linien und Kanten.
+- Kanten stehen im Bild schräg (Perspektive); die Suche in `vertical_edges` probiert Schrägen bis ±0,3 px je Zeile (`CAM_EDGE_SLANT`).
+- Grenzen: nur ein Lauf, eine Beleuchtung; „ohne Gegenstück“ heißt nur „nicht eingezeichnet“. Schärfegrenze 3,7 statt 2,5 gäbe 52 von 66 und 6 von 34.
+- Neue Werte: `CAM_LINE_GRAD_MIN`, `CAM_EDGE_GRAD_MIN`, `CAM_EDGE_SHARE`, `CAM_EDGE_SLANT`, `CAM_BLUR_LAPVAR` in `config/kamera.py`. `CAM_GRAD_MIN` gilt nicht mehr für die Analyse.

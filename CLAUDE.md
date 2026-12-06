@@ -41,14 +41,14 @@
    - **Eine Datei gehört zu einem Zeitpunkt genau einem Agenten.** Die Hauptsitzung (Chef) verteilt die Aufgaben so, dass sich die
      Dateilisten nicht überschneiden, und schreibt in jeden Auftrag die erlaubten Dateien hinein („touch ONLY …“). Was ein Agent
      außerhalb seiner Liste ändert, wird verworfen (`git checkout -- Datei`).
-   - **Nur die Hauptsitzung** ändert `CLAUDE.md`, `config.py`, committet und pusht. Agenten committen nie.
-     (Eine eigene Sitzung mit Kamera darf für ihre Versuche `config.py` vorübergehend ändern, wenn `plaene/kamera_fahrverhalten/05_anleitung_kamerasession.md` es vorsieht; sie setzt es zurück und nennt es im Bericht.)
+   - **Nur die Hauptsitzung** ändert `CLAUDE.md`, `config/`, committet und pusht. Agenten committen nie.
+     (Eine eigene Sitzung mit Kamera darf für ihre Versuche `config/` vorübergehend ändern, wenn `plaene/kamera_fahrverhalten/05_anleitung_kamerasession.md` es vorsieht; sie setzt es zurück und nennt es im Bericht.)
    - **Schnittstellen sind die Modulgrenzen** (siehe Projektstruktur): Lenkung in `hardware/steering.py`, Haltepunkt/Zentrieren in
      `hardware/drive_math.py`, `RealRobot` in `hardware/robot.py`; Webseite je Reiter eine JS-Datei und je API-Bereich ein
      Python-Modul in `web/`; Tests je Modul eine Datei, gemeinsame Nachbauten in `tests/fakes.py`. Wer eine Funktion in ein anderes
      Modul verschiebt, lässt den Namen am alten Ort importierbar (Re-Export mit `# noqa: F401`), damit andere Agenten nichts anpassen müssen.
    - **Jeder Agent prüft selbst:** `python3 -m pyflakes <seine Dateien>` und die Tests seines Moduls (`python3 -m unittest tests.test_xyz`);
-     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 545 Tests, ca. 30 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 110 s) und bei
+     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 548 Tests, ca. 30 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 110 s) und bei
      Änderungen an `web/` den Browser-Test (siehe Befehle). Die Tests laufen auch ohne Pi: `brickpi3`, `lgpio`, `smbus2` werden
      optional importiert (fehlen sie, schlägt erst das Anlegen der Hardware-Objekte fehl, auf dem Pi ändert sich nichts).
    - **Nachrechnen bleibt 1:1:** Reihenfolge und Inhalt der Hardware-Aufrufe (`clock`, `motors`, `us`, `color`) und der `trace`-Aufrufe
@@ -101,7 +101,7 @@
     **Funktion (vom Projektinhaber entschieden):** K1 = Start, K2 = Stopp, K3 = Lack of Progress, K4 = frei.
     (Hinweis auf Regel 4.2.8 – ein Taster für Start und LoP – wurde gegeben; Projektinhaber bleibt bei dieser Belegung.)
   - 3× Ultraschall **RCWL-9610A**: vorne, links, rechts. **GPIO-Modus** (Trig/Echo, wie HC-SR04),
-    Versorgung **3,3 V** (Echo dann 3,3 V, kein Spannungsteiler). Pins in `config.py` (`US_PINS`):
+    Versorgung **3,3 V** (Echo dann 3,3 V, kein Spannungsteiler). Pins in `config/roboter.py` (`US_PINS`):
     vorne Trig 5 / Echo 6, links Trig 26 / Echo 20, rechts Trig 19 / Echo 16.
     Datenblatt: 2,8–5,5 V, blinder Bereich ~2 cm, Messzyklus ~70 ms (GPIO), I2C-Adresse fest 0x57 (daher kein I2C).
     **Messung mit `lgpio`** (nicht `gpiozero.DistanceSensor`, das hängt ohne Echo): Sensoren nacheinander,
@@ -123,8 +123,18 @@
 ```
 robocup/
 ├── CLAUDE.md
-├── config.py              # alle Einstellungen: Pins, Maße, Schwellwerte, Zeiten
-├── main.py                # Roboterprogramm: wartet auf K1, fährt den Wettkampflauf
+├── config/                # alle Einstellungen, überall als `config.NAME` benutzt (seit 2026-12-06 ein Paket statt config.py; ältere Dokus meinen mit `config.py` dieses Paket):
+│   ├── __init__.py        #   fasst alles zusammen; read_settings/write_settings (Webseite), apply_tile_size (Kachelmaß); zur Laufzeit geänderte Werte (Replay, Tests) werden HIER gesetzt
+│   ├── roboter.py         #   Maße, Taster, Ultraschall, Farbsensor, Motoren, Lenkung, Rückzug, Gyro, Kachelgröße (PROJECT_DIR, SETTINGS_FILE, STEER_SETTINGS)
+│   ├── navigation.py      #   Regeln und Punkte, Gefahrenzone, Zeiten und Heimweg, Wegplanung, Wandmuster-Abgleich, Zufallslabyrinth
+│   ├── kamera.py          #   Kamera vorne, Aufzeichnung, CAM_ASSIST
+│   └── programm.py        #   Webseite, Netzwerk, Lüfter, Roboterprogramm, verschlüsselte Aufzeichnungen
+├── main.py                # Einstieg des Roboterprogramms (systemd): RobotProgram mit Hardware-Anlegen (_init_hardware/_init_buttons bleiben hier, die Tests patchen `main.Motors` u.a.), main()
+├── program/               # Roboterprogramm in Teilen (seit 2026-12-06):
+│   ├── competition.py     #   competition(): der Wettkampflauf bis zum Ende, STATUS_TEXT (auch für tools/replay_run.py)
+│   ├── robot_program.py   #   RobotProgram: Taster, Arbeits-Thread, Lauf, Lüfter, Gyro, Kamera starten, Beenden
+│   ├── state.py           #   StateMixin: publish und state_msg (Zustand für die Webseite)
+│   └── link.py            #   LinkMixin: WebSocket zur Webseite, Befehle von dort
 ├── call.py                # Programme aufrufen: --ultrasonicL/R/V = Ultraschall links/rechts/vorne kalibrieren,
 │                          #   --rgb [farbe ...] = Farbsensor einmessen, --gyro = Gyro einmessen
 ├── robocup-web.service    # systemd: Webseite beim Booten starten
@@ -235,7 +245,7 @@ Weitere Dokumente: [docs/README.md](docs/README.md) (Regelwerk-Analyse, perfekte
   geht nur, wenn die gespeicherte Kalibrierung mit den jetzigen `COLOR_*`-Einstellungen gemessen wurde).
   `call.py` bricht ab, solange `robocup-robot` läuft (benutzt dieselben Sensoren).
 - Motoren einmessen (Roboter fährt!): `python3 -m tools.test_motors richtung|strecke|drehen`
-  → Werte für `MOTOR_DIRECTION`, `MOTOR_DEG_PER_CM`, `MOTOR_DEG_PER_90` in `config.py`
+  → Werte für `MOTOR_DIRECTION`, `MOTOR_DEG_PER_CM`, `MOTOR_DEG_PER_90` in `config/roboter.py`
 
 - Webseite von Hand starten: `python3 -m web.server`, dann im Browser `http://<Pi-IP>:8000`
 - Roboterprogramm von Hand starten: `python3 main.py` (wartet auf K1)

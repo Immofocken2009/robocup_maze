@@ -2,8 +2,11 @@
 
 Liefert ein Dict mit allem, was die Webseite einzeichnet (Pixelkoordinaten im Bild):
   w, h, brightness, dark           Bildgröße, mittlere Helligkeit (0-255), zu dunkel für die Kantensuche
-  vertical_edges                   senkrechte Kanten (Wandende, Ecke): x, y0, y1, share, bearing (Grad zur Fahrtrichtung,
+  vertical_edges                   Kanten (Wandende, Ecke), auch leicht schräg: x (Spalte in der Mitte der Kante), y0, y1, slope
+                                   (Pixel in x je Bildzeile, positiv = unten weiter rechts), share, bearing (Grad zur Fahrtrichtung,
                                    positiv = rechts)
+  sharpness, blurry                Varianz des Laplace-Bildes; unscharfe Bilder bekommen keine Linien und Kanten (Bewegungsunschärfe
+                                   liefert sonst Scheinlinien)
   lines                            Kanten Boden/Wand als Geraden: x0, y0, x1, y1, n (Punkte), angle (Grad zur Waagerechten
                                    im Bild, positiv = nach rechts unten)
   patch                            Bildausschnitt unmittelbar vor dem Roboter (Kasten) mit mittlerer Farbe rgb
@@ -16,10 +19,10 @@ import numpy as np
 
 import config
 
-BAND = (0.15, 0.85)             # Bildzeilen (Anteil der Höhe), in denen senkrechte Kanten gesucht werden
+BAND = (0.0, 0.70)              # Bildzeilen (Anteil der Höhe), in denen Wandkanten gesucht werden (oberhalb des Wandfußes)
 LINE_BAND = (0.30, 0.95)        # Bildzeilen, in denen die Kante Boden/Wand gesucht wird
 LINE_STEP = 4                   # jede wievielte Spalte einen Punkt der Kante suchen
-MAX_VERTICAL = 4
+MAX_VERTICAL = 6
 MAX_LINES = 2
 PATCH = (0.40, 0.78, 0.60, 0.95)    # x0, y0, x1, y1 als Anteil von Breite/Höhe
 
@@ -29,25 +32,42 @@ def gray_of(rgb: np.ndarray) -> np.ndarray:
 
 
 def vertical_edges(gx: np.ndarray, gy: np.ndarray, focal_px: float, width: int) -> list[dict]:
-    """Spalten, in denen über einen großen Teil der Höhe waagerechte Helligkeitssprünge liegen (und nicht senkrechte)."""
+    """Kanten, an denen entlang einer (auch schrägen) Geraden waagerechte Helligkeitssprünge liegen.
+
+    Jede Schräge zwischen -CAM_EDGE_SLANT und +CAM_EDGE_SLANT wird ausprobiert: die Bildzeilen werden dafür gegeneinander
+    verschoben und dann wie bei einer senkrechten Kante je Spalte der Anteil der Treffer gezählt."""
     h = gx.shape[0]
     y0, y1 = int(BAND[0] * h), int(BAND[1] * h)
-    if y1 <= y0:
+    if y1 - y0 < 8:
         return []
-    # Spalte i von gx/gy[:, 1:-1] gehört zum Bildpunkt x = i + 1
-    mask = (gx[y0:y1] > config.CAM_GRAD_MIN) & (gx[y0:y1] > 2 * gy[y0:y1, 1:-1])
-    share = np.convolve(mask.mean(axis=0), np.ones(5) / 5, mode="same")
+    mask = (gx[y0:y1] > config.CAM_EDGE_GRAD_MIN) & (gx[y0:y1] > 1.5 * gy[y0:y1, 1:-1])
+    ny, w = mask.shape
+    mid = ny / 2
+    rows = np.arange(ny)
+    slants = np.arange(-config.CAM_EDGE_SLANT, config.CAM_EDGE_SLANT + 1e-9, 0.03)
+    share = np.zeros((len(slants), w), np.float32)
+    for si, s in enumerate(slants):
+        cols = np.arange(w)[None, :] + np.round(s * (rows - mid)).astype(int)[:, None]
+        inside = (cols >= 0) & (cols < w)
+        hits = np.take_along_axis(mask, np.clip(cols, 0, w - 1), axis=1) & inside
+        share[si] = np.convolve(hits.sum(axis=0) / inside.sum(axis=0).clip(min=1), np.ones(3) / 3, mode="same")
     found = []
-    for i in map(int, np.nonzero(share >= config.CAM_VEDGE_SHARE)[0]):
-        lo, hi = max(0, i - 6), min(len(share), i + 7)
-        # größter Wert im Fenster, bei gleichen Werten (Plateau) nur der erste
-        if share[i] == share[lo:hi].max() and share[i] > share[lo:i].max(initial=-1.0):
-            ys = np.nonzero(mask[:, max(0, i - 1):i + 2].any(axis=1))[0]
-            x = i + 1
-            found.append({"x": x, "y0": int(y0 + ys.min()), "y1": int(y0 + ys.max()), "share": round(float(share[i]), 2),
-                          "bearing": round(math.degrees(math.atan((x - width / 2) / focal_px)), 1)})
-    found.sort(key=lambda e: -e["share"])
-    return found[:MAX_VERTICAL]
+    cand = np.argwhere(share >= config.CAM_EDGE_SHARE)
+    for k in np.argsort(-share[cand[:, 0], cand[:, 1]], kind="stable"):
+        si, xm = int(cand[k, 0]), int(cand[k, 1])
+        if any(abs(xm + 1 - e["x"]) < 8 for e in found):
+            continue                            # in der Nähe liegt schon eine bessere Kante
+        s = float(slants[si])
+        cols = xm + np.round(s * (rows - mid)).astype(int)
+        good = (cols >= 0) & (cols < w)
+        ys = np.nonzero(good & mask[rows, np.clip(cols, 0, w - 1)])[0]
+        x = xm + 1
+        found.append({"x": x, "y0": int(y0 + ys.min()), "y1": int(y0 + ys.max()), "slope": round(s, 2),
+                      "share": round(float(share[si, xm]), 2),
+                      "bearing": round(math.degrees(math.atan((x - width / 2) / focal_px)), 1)})
+        if len(found) >= MAX_VERTICAL:
+            break
+    return found
 
 
 def boundary_points(gy: np.ndarray, width: int) -> list[tuple[int, int]]:
@@ -61,7 +81,7 @@ def boundary_points(gy: np.ndarray, width: int) -> list[tuple[int, int]]:
     columns = np.lib.stride_tricks.sliding_window_view(gy[y0:y1], 5, axis=1)[:, xs - 2].mean(axis=-1)
     ks = columns.argmax(axis=0)
     best = columns[ks, np.arange(len(xs))]
-    return [(int(x), y0 + int(k) + 1) for x, k, v in zip(xs, ks, best) if v > config.CAM_GRAD_MIN]
+    return [(int(x), y0 + int(k) + 1) for x, k, v in zip(xs, ks, best) if v > config.CAM_LINE_GRAD_MIN]
 
 
 def fit_lines(points: list[tuple[int, int]], width: int) -> list[dict]:
@@ -116,7 +136,10 @@ class Analyzer:
         brightness = float(gray.mean())
         out = {"w": w, "h": h, "brightness": round(brightness, 1), "dark": brightness < config.CAM_DARK_LEVEL,
                "vertical_edges": [], "lines": []}
-        if not out["dark"]:
+        lap = gray[1:-1, 1:-1] * 4 - gray[:-2, 1:-1] - gray[2:, 1:-1] - gray[1:-1, :-2] - gray[1:-1, 2:]
+        out["sharpness"] = round(float(lap.var()), 2)
+        out["blurry"] = out["sharpness"] < config.CAM_BLUR_LAPVAR
+        if not out["dark"] and not out["blurry"]:
             gx = np.abs(gray[:, 2:] - gray[:, :-2])
             gy = np.abs(gray[2:, :] - gray[:-2, :])
             out["vertical_edges"] = vertical_edges(gx, gy, focal, w)
