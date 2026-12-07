@@ -13,8 +13,8 @@ Quellenmarken: **[Q]** Original gelesen, **[S]** nur Suchauszug (vor Verwendung 
 - Datenfluss: Kindprozess `vision/camera.py` → `Analyzer` → Webseite / `logs/*.cam`; Bewegungsprobe → `hardware/vision_link.py` → `motion_judge.py` → Rückzug in `robot.py` (nur Stufe 2).
 
 **Wirkt heute**
-- `analyse` braucht auf dem Pi ca. 21 ms je Bild (ca. 30 % eines Kerns bei 15 Bildern/s), davon ca. 18 ms die schräge Kantensuche vom 2026-12-06. Der Fahrcode nutzt das Ergebnis nicht.
-- `program/robot_program.py` `shutdown()`: Kamera wird vor dem Anhalten des Roboters geschlossen; wartet die Aufzeichnung (bis 20 s), läuft der Fahr-Thread weiter.
+- `analyse` braucht auf dem Pi ca. 21 ms je Bild (ca. 30 % eines Kerns bei 15 Bildern/s), davon ca. 18 ms die schräge Kantensuche vom 2026-12-06. Der Fahrcode nutzt das Ergebnis nicht. Nachgemessen (40 Bilder): Median 20,1 ms, nur senkrecht 3,8 ms.
+- `program/robot_program.py` `shutdown()`: Kamera wird vor dem Anhalten des Roboters geschlossen; wartet die Aufzeichnung (bis 20 s), läuft der Fahr-Thread weiter (Reihenfolge war schon vor der Aufteilung in `program/` so).
 - Zeitstempel der Bilder werden nach der Auswertung genommen, nicht bei der Aufnahme.
 - **Eichung 57/66 und 102/121 ist optimistisch:** ein Lauf, ein Licht, geeicht und bewertet auf denselben Bildern; die Zahlen hängen am Verkleinerungsfilter (bilinear aus Vollbildern). Live kommt das Bild aus dem ISP-Strom, `CAM_BLUR_LAPVAR` ist dort ungeprüft. Ein Bewertungsskript liegt nicht im Repo.
 

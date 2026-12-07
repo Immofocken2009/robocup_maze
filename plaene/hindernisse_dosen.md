@@ -24,7 +24,7 @@ Im schlimmsten erlaubten Fall (Lücke genau 20 cm) bleiben 0,5 cm Spiel.
 ## 3. Alle Lagen
 | Nr. | Lage | Folge |
 |---|---|---|
-| P1 | Gang, an einer Seitenwand | Mittig fahren stößt an. Ausweichen um ca. 3,3 cm zur Gegenwand. Drehen in der Kachelmitte nur, wenn die Dose ≥ 12 cm längs entfernt steht (also an der Kachelgrenze). |
+| P1 | Gang, an einer Seitenwand | Mittig fahren stößt an. Ausweichen um ca. 3,3 cm zur Gegenwand. **Drehen neben der Dose geht fast nie:** im 28-cm-Gang nirgends in der Kachel (nötig 12 cm längs von der Mitte, möglich höchstens 10,7), im 30er nur ganz am Rand (nötig 11,0, möglich 11,7), im 32er ab 9,8 cm. |
 | P2 | Sackgasse: an der Stirnwand, Seitenwand oder in der Ecke | Rein geht, wenden nicht, nur rückwärts raus. An der Stirnwand kommt er nicht bis zur Mitte (5,75 cm Platz, Dose 6,6). Ohne Wert: wie Wand behandeln. |
 | P3 | Eckkachel, Dose berührt beide Wände | 28 cm: Drehen stößt um ca. 0,9 cm an, versetztes Drehen (1,5 bis 2 cm zur offenen Seite) möglich. Ab 30 cm frei. |
 | P4 | T-Kreuzung / Kreuzung, an der Wand oder am Wandende | Er dreht dort: wie P1 und P3. |
