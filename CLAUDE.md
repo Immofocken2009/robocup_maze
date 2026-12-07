@@ -37,6 +37,8 @@
    werden geprüft. Ein Commit mit Änderungen, die in der Doku noch nicht stehen, gilt als unfertig. Wird dabei eine Datei sehr lang, wird sie verdichtet (Wiederholungen und Messprotokolle kürzen,
    Entscheidungen, Werte und Gründe behalten).
 
+9. **Keine temporären Dateien im Home-Verzeichnis** (Vorgabe Projektinhaber 2026-12-07): Hilfsskripte, Messergebnisse, Logs und Versuchs-Arbeitsbäume gehören nach `/tmp` (bzw. in den Scratchpad-Ordner der Sitzung), nicht nach `~` und nicht ins Projekt. Was dauerhaft gebraucht wird, kommt als richtige Datei ins Repo. Nach der Aufgabe wird aufgeräumt.
+
 6. **Parallel arbeiten mit mehreren Agenten** (Vorgabe Projektinhaber 2026-11-16, Code dafür am 2026-11-16 aufgeteilt):
    - **Eine Datei gehört zu einem Zeitpunkt genau einem Agenten.** Die Hauptsitzung (Chef) verteilt die Aufgaben so, dass sich die
      Dateilisten nicht überschneiden, und schreibt in jeden Auftrag die erlaubten Dateien hinein („touch ONLY …“). Was ein Agent

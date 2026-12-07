@@ -1,145 +1,159 @@
-"""Dosen-Szenarien in der Simulation (echter Fahrcode, mit Rauschen und Schlupf), Vergleich mit und ohne Dosenfunktion (Plan plaene/hindernisse_dosen.md).
+"""Dosen-Szenarien in der Simulation (echter Fahrcode, mit Rauschen und Schlupf), Vergleich mit und ohne Dosenfunktion
+(Plan plaene/hindernisse_dosen.md).
 
     python3 -m tools.dosen_sim [Seeds] [--assist 0|1] [--filter] [-v Name]
-      --assist 0   ohne die Dosenfunktion (OBSTACLE_ASSIST aus)     --filter   mit OBSTACLE_ECHO_OFFGRID_CM = 11
-      -v Name      ein Szenario (Namensanfang) mit Ereignisprotokoll
-Spalten: fertig / wieder auf der Startkachel (daheim, wahre Lage) / besuchte Kacheln / Anstöße / Lack of Progress / erkannte Dosen
-(größter Lagefehler in cm) / falsche Wände je Seed / Zeit."""
-import logging, math, multiprocessing, random, sys
-from pathlib import Path
+      --assist 0   ohne die Dosenfunktion (OBSTACLE_ASSIST aus)
+      --filter     mit OBSTACLE_ECHO_OFFGRID_CM = 11
+      -v Name      nur Szenarien mit diesem Namensanfang, dazu das Ereignisprotokoll des ersten
 
-ROOT = str(Path(__file__).resolve().parent.parent)
-sys.path.insert(0, ROOT)
-logging.disable(logging.CRITICAL)
+Spalten: fertig / wieder auf der Startkachel (daheim, wahre Lage) / besuchte Kacheln / Anstöße / Lack of Progress /
+erkannte Dosen (größter Lagefehler in cm) / falsche Wände / Zeit inkl. 40 s Kalibrierzeit; mit "/" getrennt je Seed.
+"""
+import argparse
+import logging
+import math
+import multiprocessing
+import random
+import traceback
+
 import config
-import hardware.robot  # noqa: F401  (vor dem Verzweigen laden: lgpio im Kindprozess)
+from navigation.explorer import Explorer
+from simulation.sim_hardware import SimDrivingRobot, SimHardware
+from simulation.sim_robot import SimWorld
 
-FILTER = "--filter" in sys.argv
-T, R = 30.0, 3.3
-OFF = 15.0 - 1.0 - R        # Mitte einer Dose, die die Wand berührt, ab Kachelmitte
+TILE = 30.0
+RADIUS = 3.3                        # 0,5-l-Dose
+AT_WALL = 15.0 - 1.0 - RADIUS       # Mitte einer Dose, die die Wand berührt, ab Kachelmitte
+FILTER_CM = 11.0
 
 
-def ring():
+def ring() -> dict:
     """5 x 3, außen herum ein Rundgang (zwei Wege zu jeder Stelle)."""
-    tiles = []
-    for x in range(5):
-        for y in (0, 2):
-            walls = ""
-            if 1 <= x <= 3:
-                walls = "N" if y == 0 else "S"
-            tiles.append({"x": x, "y": y, "walls": walls})
+    tiles = [{"x": x, "y": y, "walls": ("N" if y == 0 else "S") if 1 <= x <= 3 else ""} for x in range(5) for y in (0, 2)]
     tiles += [{"x": 0, "y": 1, "walls": "E"}, {"x": 4, "y": 1, "walls": "W"}]
-    for x in (1, 2, 3):
-        tiles.append({"x": x, "y": 1, "walls": "NSEW"})
+    tiles += [{"x": x, "y": 1, "walls": "NSEW"} for x in (1, 2, 3)]
     return {"width": 5, "height": 3, "start": [0, 0], "start_dir": "E", "tiles": tiles}
 
 
-def corridor(n=5):
-    """Ein einziger Gang mit Wänden an den Seiten: hinter der Dose geht es nur an ihr vorbei weiter."""
-    return {"width": n, "height": 1, "start": [0, 0], "start_dir": "E", "tiles": [{"x": x, "y": 0} for x in range(n)]}
+def corridor(length: int = 5) -> dict:
+    """Ein einziger Gang: hinter die Dose kommt er nur an ihr vorbei."""
+    return {"width": length, "height": 1, "start": [0, 0], "start_dir": "E", "tiles": [{"x": x, "y": 0} for x in range(length)]}
 
 
-def room():
+def room() -> dict:
     """3 x 3 offen: Dose frei im Raum."""
-    return {"width": 3, "height": 3, "start": [0, 0], "start_dir": "E", "tiles": [{"x": x, "y": y} for x in range(3) for y in range(3)]}
+    return {"width": 3, "height": 3, "start": [0, 0], "start_dir": "E",
+            "tiles": [{"x": x, "y": y} for x in range(3) for y in range(3)]}
 
 
-def can(tx, ty, dx=0.0, dy=0.0, r=R):
-    return {"x": (tx + 0.5) * T + dx, "y": (ty + 0.5) * T + dy, "r": r}
+def can(tx: int, ty: int, dx: float = 0.0, dy: float = 0.0, r: float = RADIUS) -> dict:
+    """Dose in Kachel (tx, ty), `dx`/`dy` cm ab der Kachelmitte."""
+    return {"x": (tx + 0.5) * TILE + dx, "y": (ty + 0.5) * TILE + dy, "r": r}
 
 
-def scenarios():
-    s = {}
-    for side, sy in (("rechts", -1), ("links", 1)):
-        for lng in (-8, 0, 8):
-            s[f"ring-seite-{side}-{lng:+d}"] = (ring(), [can(2, 0, lng, sy * OFF)])
-            s[f"gang-seite-{side}-{lng:+d}"] = (corridor(), [can(2, 0, lng, sy * OFF)])
-            s[f"gang-schmaledose-{side}-{lng:+d}"] = (corridor(), [can(2, 0, lng, sy * (14 - 2.0), 2.0)])
-    s["ecke"] = (ring(), [can(4, 0, OFF, -OFF)])
-    s["ecke-innen"] = (ring(), [can(0, 2, -OFF, OFF)])
-    s["sackgasse-stirn"] = (corridor(3), [can(2, 0, OFF, 0)])
-    s["raum-mitte"] = (room(), [can(1, 1)])
-    s["raum-versetzt"] = (room(), [can(1, 0, 4, 8)])
-    s["zwei"] = (ring(), [can(2, 0, 0, -OFF), can(2, 2, 0, OFF)])
-    s["leer-ring"] = (ring(), [])
-    s["leer-gang"] = (corridor(), [])
-    return s
+def scenarios() -> dict[str, tuple[dict, list[dict]]]:
+    """Name -> (Labyrinth, Dosen)."""
+    result = {}
+    for side, sign in (("rechts", -1), ("links", 1)):
+        for along in (-8, 0, 8):
+            result[f"ring-seite-{side}-{along:+d}"] = (ring(), [can(2, 0, along, sign * AT_WALL)])
+            result[f"gang-seite-{side}-{along:+d}"] = (corridor(), [can(2, 0, along, sign * AT_WALL)])
+            result[f"gang-schmaledose-{side}-{along:+d}"] = (corridor(), [can(2, 0, along, sign * (14 - 2.0), 2.0)])
+    result["ecke"] = (ring(), [can(4, 0, AT_WALL, -AT_WALL)])
+    result["ecke-innen"] = (ring(), [can(0, 2, -AT_WALL, AT_WALL)])
+    result["sackgasse-stirn"] = (corridor(3), [can(2, 0, AT_WALL, 0)])
+    result["raum-mitte"] = (room(), [can(1, 1)])
+    result["raum-versetzt"] = (room(), [can(1, 0, 4, 8)])
+    result["zwei"] = (ring(), [can(2, 0, 0, -AT_WALL), can(2, 2, 0, AT_WALL)])
+    result["leer-ring"] = (ring(), [])
+    result["leer-gang"] = (corridor(), [])
+    return result
 
 
-def run(job):
-    name, seed, assist, verbose = job
-    from hardware.robot import TimeUp
-    from navigation.explorer import Explorer
-    from simulation.sim_hardware import SimDrivingRobot, SimHardware
-    from simulation.sim_robot import SimWorld
+def position_errors(world: SimWorld, explorer: Explorer, cans: list[dict]) -> list[float]:
+    """Je eingetragener Dose: Abstand (cm) zur nächsten echten. Die Karte liegt um die Startrichtung gedreht im Labyrinth."""
+    errors = []
+    for tile, obstacle in explorer.maze.obstacles.items():
+        x, y = world.to_world(tile)
+        dx, dy = obstacle.dx, obstacle.dy
+        for _ in range(int(world.start_dir)):
+            dx, dy = dy, -dx
+        cx, cy = (x + 0.5) * TILE + dx, (y + 0.5) * TILE + dy
+        errors.append(round(min((math.hypot(cx - c["x"], cy - c["y"]) for c in cans), default=999.0), 1))
+    return errors
+
+
+def run(job: tuple[str, int, bool, bool]) -> tuple[str, dict]:
+    """Ein Lauf in einem eigenen Prozess (config wird darin verstellt)."""
+    name, seed, assist, use_filter = job
     config.OBSTACLE_ASSIST = assist
-    if FILTER:
-        config.OBSTACLE_ECHO_OFFGRID_CM = 11.0
-    data, cans = scenarios()[name]
+    if use_filter:
+        config.OBSTACLE_ECHO_OFFGRID_CM = FILTER_CM
     if "schmaledose" in name:
         config.OBSTACLE_DIAMETER_CM = 4.0
-    data = dict(data, obstacles=cans)
-    world = SimWorld.from_dict(data)
-    hw = SimHardware(world, noise=True, slip=True)
-    hw.body.rng = random.Random(seed)
-    hw.ultrasonic.rng = random.Random(seed + 1000)
-    robot = SimDrivingRobot(hw)
+    data, cans = scenarios()[name]
+    world = SimWorld.from_dict(dict(data, obstacles=cans))
+    hardware = SimHardware(world, noise=True, slip=True)
+    hardware.body.rng = random.Random(seed)
+    hardware.ultrasonic.rng = random.Random(seed + 1000)
+    robot = SimDrivingRobot(hardware)
     explorer = Explorer(robot)
     robot.start_clock()
     try:
         explorer.run()
-    except TimeUp:
-        explorer.mode = "Zeit abgelaufen"
-    except Exception as exc:
-        import traceback
-        explorer.mode = f"FEHLER {type(exc).__name__}: {exc} {traceback.format_exc()[-300:]}"
-    seen = {world.to_world(p) for p in explorer.maze.visited}
-    wrong = []
-    for p, d, present in explorer.maze.walls():
-        wp, wd = world.to_world(p), world.to_world_dir(d)
-        if wp in world.tiles and world.wall(wp, wd) != present:
-            wrong.append((wp, wd.name, present))
-    found = []
-    for tile, ob in explorer.maze.obstacles.items():
-        wt = world.to_world(tile)
-        # Kartenrichtung -> Labyrinth: um die Startrichtung drehen
-        k = int(world.start_dir)
-        dx, dy = ob.dx, ob.dy
-        for _ in range(k):
-            dx, dy = dy, -dx
-        cx, cy = (wt[0] + 0.5) * T + dx, (wt[1] + 0.5) * T + dy
-        found.append((wt, min((math.hypot(cx - o["x"], cy - o["y"]) for o in cans), default=999.0)))
-    out = {"mode": explorer.mode, "kacheln": len(seen), "zeit": round(robot.time()), "kontakte": hw.body.contacts, "lop": hw.body.lop,
-           "start": explorer.pos == (0, 0), "dosen": [(f[0], round(f[1], 1)) for f in found], "falsch": len(wrong),
-           "echt": (round(hw.body.x, 1), round(hw.body.y, 1))}
-    # Wo steht er wirklich? Heimweg zählt nur, wenn er wirklich auf der Startkachel ist
-    out["daheim"] = hw.body.tile_at(hw.body.x, hw.body.y) == world.start
-    if verbose:
-        out["log"] = list(explorer.events)
-    return f"{name}#{seed}", out
+    except Exception as exc:        # auch TimeUp: der Lauf zählt, die Zeile nennt den Grund
+        explorer.mode = f"{type(exc).__name__}: {exc} {traceback.format_exc()[-300:]}"
+    body = hardware.body
+    wrong = sum(world.wall(world.to_world(p), world.to_world_dir(d)) != present
+                for p, d, present in explorer.maze.walls() if world.to_world(p) in world.tiles)
+    return f"{name}#{seed}", {
+        "mode": explorer.mode,
+        "home": body.tile_at(body.x, body.y) == world.start,
+        "tiles": len(explorer.maze.visited),
+        "contacts": body.contacts,
+        "lop": body.lop,
+        "errors": position_errors(world, explorer, cans),
+        "wrong": wrong,
+        "time": round(robot.time()),
+        "events": list(explorer.events),
+    }
+
+
+def row(name: str, runs: list[dict]) -> str:
+    n = len(runs)
+    joined = lambda key: "/".join(str(r[key]) for r in runs)
+    errors = [e for r in runs for e in r["errors"]]
+    found = f"{len(errors)} ({max(errors):.0f})" if errors else "-"
+    return (f"{name:28s} {sum(r['mode'] == 'fertig' for r in runs)}/{n}   {sum(r['home'] for r in runs)}/{n}   "
+            f"{joined('tiles'):9s} {joined('contacts'):7s} {sum(r['lop'] for r in runs)}  {found:12s} "
+            f"{joined('wrong'):8s} {joined('time')}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Dosen-Szenarien in der Simulation")
+    parser.add_argument("seeds", type=int, nargs="?", default=3)
+    parser.add_argument("--assist", type=int, choices=(0, 1), default=1)
+    parser.add_argument("--filter", action="store_true")
+    parser.add_argument("-v", dest="only", metavar="Name")
+    args = parser.parse_args()
+    logging.disable(logging.CRITICAL)
+    names = [n for n in scenarios() if args.only is None or n.startswith(args.only)]
+    if not names:
+        parser.error(f"kein Szenario beginnt mit {args.only!r}")
+    jobs = [(n, s, bool(args.assist), args.filter) for n in names for s in range(args.seeds)]
+    # "fork": die Importe oben sind dann schon geladen (nach dem Verzweigen schlüge der Import von lgpio fehl)
+    with multiprocessing.get_context("fork").Pool(maxtasksperchild=1) as pool:
+        results = dict(pool.map(run, jobs, chunksize=1))
+    print(f"{'Szenario':28s} fertig daheim Kacheln Kontakte LoP Dose(Fehler cm) falscheWaende Zeit")
+    for name in names:
+        print(row(name, [results[f"{name}#{s}"] for s in range(args.seeds)]))
+    for key, result in [(k, r) for k, r in results.items() if r["mode"] != "fertig"][:8]:
+        print(" ", key, result["mode"][:300])
+    if args.only:
+        first = results[f"{names[0]}#0"]
+        print("\n".join(first.pop("events")))
+        print(first)
 
 
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    seeds = int(args[0]) if args and args[0].isdigit() else 3
-    assist = not ("--assist" in args and args[args.index("--assist") + 1] == "0")
-    only = args[args.index("-v") + 1] if "-v" in args else None
-    names = [n for n in scenarios() if only is None or n.startswith(only)]
-    jobs = [(n, s, assist, only is not None) for n in names for s in range(seeds)]
-    ctx = multiprocessing.get_context("fork")
-    with ctx.Pool(4, maxtasksperchild=1) as pool:
-        res = dict(pool.map(run, jobs, chunksize=1))
-    print(f"{'Szenario':28s} fertig daheim Kacheln Kontakte LoP Dose(Fehler cm) falscheWaende Zeit")
-    for n in names:
-        rs = [res[f"{n}#{s}"] for s in range(seeds)]
-        errs = [e for r in rs for _, e in r["dosen"]]
-        print(f"{n:28s} {sum(r['mode']=='fertig' for r in rs)}/{seeds}   {sum(r['daheim'] for r in rs)}/{seeds}   "
-              f"{'/'.join(str(r['kacheln']) for r in rs):9s} {'/'.join(str(r['kontakte']) for r in rs):7s} {sum(r['lop'] for r in rs)}  "
-              f"{(str(len(errs)) + ' (' + format(max(errs), '.0f') + ')') if errs else '-':12s} {'/'.join(str(r['falsch']) for r in rs):8s} {'/'.join(str(r['zeit']) for r in rs)}")
-    bad = {k: r["mode"] for k, r in res.items() if r["mode"] != "fertig"}
-    for k, m in list(bad.items())[:8]:
-        print(" ", k, m[:300])
-    if only:
-        k = f"{names[0]}#0"
-        print("\n".join(res[k]["log"]))
-        print(res[k])
+    main()

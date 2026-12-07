@@ -490,6 +490,7 @@ class RealRobot(RobotInterface):
         return abs(self._off_heading()) <= config.OBSTACLE_REALIGN_DEG
 
     def _measure_obstacle(self):
+        """Ausmessen und ansehen. None = nichts gefunden, oder es liegt in der eigenen Kachel."""
         seen = obstacle.measure(self)
         if seen is None or seen.along <= config.TILE_SIZE_CM / 2:
             return None

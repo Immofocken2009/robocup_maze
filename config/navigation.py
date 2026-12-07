@@ -59,7 +59,7 @@ LOCATE_MIN_EDGES = 2         # die passende Kachel braucht mindestens so viele b
 WALL_VOTE_HARD = 3              # Stimmen pro Kante: Messung Wand +1, offen -1, begrenzt auf +-3, harte Setzung (blockiert) = +-3
 
 # --- Hindernisse (Dosen u.ä., Regel 4.4.2), Plan plaene/hindernisse_dosen.md ---
-OBSTACLE_ASSIST = True              # erkennen, ausmessen, meiden bzw. umfahren, hängende Drehung melden. False = Verhalten wie vorher
+OBSTACLE_ASSIST = True              # erkennen, ausmessen, meiden, hängende Drehung melden. False = Verhalten wie vorher
 OBSTACLE_DIAMETER_CM = 6.6          # angenommener Durchmesser (0,5-l-Dose); der Ultraschall kann ihn nicht messen
 OBSTACLE_BAND_NEAR_CM = 7.0         # Echo vorne verdächtig ab FRONT_CENTER_CM + das (kleiner wäre auch „zu kurz gehalten“) ...
 OBSTACLE_BAND_FAR_CM = 8.0          # ... bis FRONT_CENTER_CM + Kachel - das: dort kann keine Wand stehen (30 cm: 12,75 bis 27,75 cm)
@@ -70,10 +70,10 @@ OBSTACLE_SIDE_DEG = 5.0             # Richtung ab diesem Winkel: es steht an der
 OBSTACLE_LOOK_S = 1.2               # so lange zum Hindernis gedreht stehen (Kamerabild in der Aufzeichnung, 1 Bild/s)
 OBSTACLE_LOOK_MAX_DEG = 30.0
 OBSTACLE_TURN_FAIL_DEG = 20.0       # fehlt nach einer 90°-Drehung mehr als das, hing er fest (echte Läufe: nie über 2,7°)
-OBSTACLE_REALIGN_DEG = 6.0              # nach dem Anstoßen: ab dieser Abweichung wieder gerade drehen, bevor gemessen wird
-OBSTACLE_FREE_BACK_CM = 4.0             # so weit erst zurück, damit das Gerade-Drehen Platz hat
-OBSTACLE_ECHO_OFFGRID_CM = 0.0          # >0 (erprobt: 11): Echo so weit neben dem Kachelraster nicht zum Halten nehmen, solange voraus unbekannt ist.
-                                        # Aus: es ändert auch ohne Dose das Anhalten (plaene/hindernisse_dosen.md)
+OBSTACLE_REALIGN_DEG = 6.0          # nach dem Anstoßen: ab dieser Abweichung wieder gerade drehen, bevor gemessen wird
+OBSTACLE_FREE_BACK_CM = 4.0         # so weit erst zurück, damit das Gerade-Drehen Platz hat
+OBSTACLE_ECHO_OFFGRID_CM = 0.0      # >0 (erprobt: 11): Echo so weit neben dem Kachelraster nicht zum Halten nehmen, solange voraus unbekannt ist.
+                                    # Aus: es ändert auch ohne Dose das Anhalten (plaene/hindernisse_dosen.md)
 
 # --- Zufallslabyrinth ---
 FIELD_SIZES_2026 = [(8, 7), (8, 8), (9, 8), (7, 8), (4, 12)]   # offizielle Felder 2026
