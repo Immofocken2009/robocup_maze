@@ -21,9 +21,12 @@ class MoveResult:
     status: MoveStatus
     floor: TileType | None = None   # Boden der neuen Kachel (OK) bzw. der erkannten Kachel (AVOIDED)
     measured: bool = False          # BLOCKED: Wand vorne schon VOR der Fahrt gemessen (keine Fahrt, kein Festfahren)
+    obstacle: object = None         # BLOCKED: gemessenes Hindernis voraus (hardware.obstacle.Sighting)
 
 
 class RobotInterface(ABC):
+    lanes = (0.0, 0.0)      # (seitlicher Versatz während der nächsten Fahrt, am Ziel) in cm, rechts positiv; setzt der Explorer an Hindernissen
+    sighting = None         # beim Wändemessen gefundenes Hindernis voraus; der Explorer holt es ab und setzt es zurück
     speed_factor = 1.0      # Fahrtempo vorwärts relativ zum Normalen; der Explorer setzt es > 1 auf bekannten Strecken (kachelweise Roboter ignorieren es)
 
     @abstractmethod

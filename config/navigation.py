@@ -58,6 +58,23 @@ LOCATE_RADIUS = 2            # nur besuchte Kacheln bis so viele Kacheln (Manhat
 LOCATE_MIN_EDGES = 2         # die passende Kachel braucht mindestens so viele bekannte Kanten (sonst zu wenig Beleg)
 WALL_VOTE_HARD = 3              # Stimmen pro Kante: Messung Wand +1, offen -1, begrenzt auf +-3, harte Setzung (blockiert) = +-3
 
+# --- Hindernisse (Dosen u.ä., Regel 4.4.2), Plan plaene/hindernisse_dosen.md ---
+OBSTACLE_ASSIST = True              # erkennen, ausmessen, meiden bzw. umfahren, hängende Drehung melden. False = Verhalten wie vorher
+OBSTACLE_DIAMETER_CM = 6.6          # angenommener Durchmesser (0,5-l-Dose); der Ultraschall kann ihn nicht messen
+OBSTACLE_BAND_NEAR_CM = 7.0         # Echo vorne verdächtig ab FRONT_CENTER_CM + das (kleiner wäre auch „zu kurz gehalten“) ...
+OBSTACLE_BAND_FAR_CM = 8.0          # ... bis FRONT_CENTER_CM + Kachel - das: dort kann keine Wand stehen (30 cm: 12,75 bis 27,75 cm)
+OBSTACLE_SCAN_DEG = (0.0, -15.0, -30.0, 15.0, 30.0)   # Ausmessen: in diesen Richtungen vorne messen (rechts positiv)
+OBSTACLE_WALL_MARGIN_CM = 4.0       # ein Echopunkt so nah an einer Wandebene kann auch die Wand sein
+OBSTACLE_SAME_CM = 3.0              # Echos höchstens so viel länger als das kürzeste gehören zum selben Hindernis
+OBSTACLE_SIDE_DEG = 5.0             # Richtung ab diesem Winkel: es steht an der Seitenwand dieser Seite
+OBSTACLE_LOOK_S = 1.2               # so lange zum Hindernis gedreht stehen (Kamerabild in der Aufzeichnung, 1 Bild/s)
+OBSTACLE_LOOK_MAX_DEG = 30.0
+OBSTACLE_PASS_MARGIN_CM = 1.5       # vorbeifahren nur mit so viel Luft je Seite (gemessene Spurtreue ca. +-1,5 cm)
+OBSTACLE_LAST_MARGIN_CM = 0.7       # wenn sonst Kacheln oder der Heimweg unerreichbar wären: einmal auch so knapp versuchen
+OBSTACLE_SHIFT_DEG = 15.0           # seitlich versetzen: so weit wegdrehen
+OBSTACLE_SHIFT_MIN_CM = 0.8         # kleinere Versätze nicht fahren
+OBSTACLE_TURN_FAIL_DEG = 20.0       # fehlt nach einer 90°-Drehung mehr als das, hing er fest (echte Läufe: nie über 2,7°)
+
 # --- Zufallslabyrinth ---
 FIELD_SIZES_2026 = [(8, 7), (8, 8), (9, 8), (7, 8), (4, 12)]   # offizielle Felder 2026
 GENERATOR_DEFAULTS = {"width": 8, "height": 7, "black": 2, "blue": 2, "silver": 3, "zones": 1, "difficulty": 0}

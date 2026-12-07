@@ -46,6 +46,7 @@ class Steering:
         self.trusted = {"left": False, "right": False}
         self.pending: dict[str, float | None] = {"left": None, "right": None}   # wartet auf Bestätigung
         self.mode: str | None = None    # both, left, right, encoder
+        self.lane = 0.0                 # Sollversatz von der Mitte (cm, rechts positiv), nur beim Vorbeifahren an Hindernissen
         self.offset = 0.0               # letzte Abweichung von der Sollposition (cm, positiv = zu weit rechts)
         self.slope = 0.0                # letzter Schrägstand (Abweichung je cm Fahrt) für den D-Anteil
         self.raw = 0.0                  # Lenkkorrektur vor Begrenzung (dps)
@@ -156,6 +157,8 @@ class Steering:
         Sollrichtung die aus den Wänden geschätzte Schräge im D-Anteil (genauer und ohne Verzögerung)."""
         self.heading = heading
         mode, offset = self._offset()
+        if mode != "encoder" and not self.contact:
+            offset -= self.lane
         self.offset = offset
         if mode != self.mode:                           # Wechsel: D-Anteil und Encoder neu beginnen
             self.samples.clear()

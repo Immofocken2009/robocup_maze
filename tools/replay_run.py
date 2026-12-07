@@ -206,6 +206,7 @@ def apply_config(recorded: dict) -> list[str]:
             continue
         changed.append(f"{name}: damals {_fmt(value)}, jetzt {_fmt(jsonable(current))}")
         setattr(config, name, _like(current, value))
+    config.OBSTACLE_ASSIST = bool(recorded.get("OBSTACLE_ASSIST", False))     # ältere Aufzeichnungen: ohne Hindernis-Funktion
     return changed
 
 

@@ -75,6 +75,10 @@ class MazeMap:
         self._last_known: dict[tuple[Pos, Pos], bool] = {}   # zuletzt bekannter Wert (für das Erkennen von Vorzeichenwechseln)
         # Wie oft der Roboter auf dieser Kante „blockiert“ meldete, obwohl sie als offen galt (Zielkachel besucht).
         self._blocked: dict[tuple[Pos, Pos], int] = {}
+        # Hindernisse (navigation/obstacles.py): je Kachel eines, Kacheln mit hängender Drehung, Luft je Seite beim Vorbeifahren
+        self.obstacles: dict = {}
+        self.no_turn: set[Pos] = set()
+        self.obstacle_margin = config.OBSTACLE_PASS_MARGIN_CM
 
     @staticmethod
     def _edge(pos: Pos, d: Dir) -> tuple[Pos, Pos]:
@@ -161,9 +165,15 @@ class MazeMap:
         for pos in self.visited:
             for d in Dir:
                 nxt = step(pos, d)
-                if nxt not in self.visited and self.is_passable(pos, d):
+                if nxt not in self.visited and self.is_passable(pos, d) and self._room_beside_obstacle(pos, d):
                     result.add(nxt)
         return result
+
+    def _room_beside_obstacle(self, pos: Pos, d: Dir) -> bool:
+        if not self.obstacles:
+            return True
+        from navigation.obstacles import may_enter     # erst hier: obstacles baut auf dieser Datei auf
+        return may_enter(self, pos, d)
 
     def linear_tiles(self, start: Pos = (0, 0)) -> set[Pos]:
         """Kacheln, die nach der bekannten Karte vom Start aus mit Links- oder Rechtsfolgen erreichbar sind (Regel 3.3.1,

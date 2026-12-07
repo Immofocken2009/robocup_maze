@@ -1195,8 +1195,9 @@ class RetreatLadderTest(unittest.TestCase):
         a = config.CONTACT_ANGLE_DEG
         # 1. Rückzug: 8° links. 2. Rückzug: erst geradedrehen (sonst fährt er schräg blind zurück), zurück, dann 8° rechts.
         # Nach dem endgültigen Blockiert wieder gerade: die Richtung ist am Ende wie am Anfang.
-        self.assertEqual(rotations, [-a, a, a, -a])
-        self.assertAlmostEqual(sum(rotations), 0.0)
+        self.assertEqual(rotations[:4], [-a, a, a, -a])
+        self.assertAlmostEqual(sum(rotations), 0.0)         # danach misst er nach einem Hindernis und schaut am Ende wieder wie vorher
+        self.assertEqual(len(rotations), 4 + len(config.OBSTACLE_SCAN_DEG) + 1)     # + zurück in die Fahrtrichtung
         retreats = [v for what, v in seen if what == "rueckzug"]
         self.assertFalse(retreats[0]["voll"])
         self.assertAlmostEqual(retreats[0]["zurück"], config.CONTACT_BACK_CM)
