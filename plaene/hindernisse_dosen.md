@@ -1,6 +1,15 @@
 # Hindernisse (Dosen): Analyse und Strategien
 
-Stand 2026-12-07. Noch **nichts umgesetzt**; Reihenfolge am Ende. Regelstellen: `docs/quellen/RCJRescueMaze2027-final.txt`.
+Stand 2026-12-07 (Analyse und Umsetzung). Regelstellen: `docs/quellen/RCJRescueMaze2027-final.txt`.
+
+## 0. Umsetzungsstand (2026-12-07)
+Gebaut (Details und Messwerte: `docs/projekt/fahrcode.md`, `docs/projekt/explorer.md`): **S0** (Drehen absichern: erkennen, zurückdrehen, Kachel sperren), **S1** (Dose erkennen, ausmessen, ansehen, in die Karte eintragen und die Kachel meiden), Anzeige in Karte, Simulation und Aufzeichnung,
+Hindernisse in der Simulation (`obstacles` im Labyrinth-JSON), Messprogramm `tools/test_obstacle.py`. **S2 (Vorbeifahren) bewusst nicht gebaut und wieder entfernt:** in der Simulation endete jeder Versuch im wiederholten Anstoßen (21,4 cm Lücke für 19,5 cm Roboter, Spurtreue ±1,5 cm). S3/S4 nicht gebaut.
+Ergebnis in der Simulation (24 Szenarien × 5 Seeds, gegen „ohne Funktion“): kein Lack of Progress, weniger Anstöße (125 → 103), weniger falsche Wände (137 → 76), öfter wieder daheim (104 → 113 von 120), aber weniger Kacheln je Lauf (6,8 → 5,6) und „fertig“ 106 → 99.
+Ursache: Das Dosen-Echo setzt den Haltepunkt beim Anfahren eine halbe Kachel daneben. Der Schalter `OBSTACLE_ECHO_OFFGRID_CM = 11` behebt das (118/117, 6,1 Kacheln), ändert aber auch ohne Dose das Anhalten in ca. 4 % der echten Fahrten, darum aus (Entscheidung Projektinhaber offen).
+**Offen:** Kamera-Erkennung (Abschnitt 5), Messung mit der echten Dose (`python3 -m tools.test_obstacle`, Abschnitt 7 Punkt 1), umgestoßene Dosen (P7), Wirkung am echten Roboter überhaupt.
+
+Ursprünglicher Stand der Analyse (vor der Umsetzung): Regelstellen: `docs/quellen/RCJRescueMaze2027-final.txt`.
 
 ## 1. Was die Regeln sagen
 - 4.4.2: mindestens **15 cm** hoch, darf **am Boden befestigt** sein, Form beliebig. Entweder **≥ 20 cm von jeder Wand** oder **an einer Wand** und ≥ 20 cm zur gegenüberliegenden Kachelkante und zu anderen Hindernissen.
@@ -70,7 +79,7 @@ Andere Formen (Quader, Kugel, Pyramide) sind erlaubt: Erkennung darf nicht auf d
 
 ## 7. Reihenfolge und Abnahme
 1. **Messen** (am Roboter, 1 Stunde): 0,5-l-Dose in P1, P2 und mittig; Front- und Seitenultraschall bei 40/30/20/10 cm; Höhe der Ultraschallsensoren (liegende Dose sichtbar?); dabei einen Lauf aufzeichnen (Kamerabilder zum Einzeichnen).
-2. **Simulation:** Hindernisse als Kreise (Ultraschall-Strahl, Kollision → Stillstand), Generator nach 4.4.2. Die Simulation kennt heute keine Hindernisse.
+2. **Simulation:** Hindernisse als Kreise (Ultraschall-Strahl, Kollision → Stillstand), Generator nach 4.4.2. *(Kreise gebaut 2026-12-07; der Generator setzt keine.)*
 3. **S0**, dann **S1**, jeweils mit Replay- und Sim-Tests; danach am Roboter.
 4. Kamera-Erkennung (V7), dann S2/S3.
 

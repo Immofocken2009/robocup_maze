@@ -345,7 +345,10 @@ function drawRobotMap(m, s, pose) {
   for (const t of mp.tiles) {
     m.tile(t.x, t.y, colors.floors[t.floor], t.visited ? 1 : 0.6);
   }
-  m.joints(mp.tiles.map((t) => [t.x, t.y]));
+  // Kachel unter einer Dose: nie befahren, aber Teil der Karte
+  const barred = (mp.obstacles || []).map((o) => [Math.round(o.x), Math.round(o.y)]);
+  for (const [x, y] of barred) m.tile(x, y, colors.floors.normal, 0.6);
+  m.joints(mp.tiles.map((t) => [t.x, t.y]).concat(barred));
   m.label(0, 0, "S");
   m.frontier(mp.frontier);
   m.knownWalls(mp.walls);

@@ -61,7 +61,7 @@ Webseiten-Simulation, Fahrphysik, Zufallslabyrinthe, Lauf-Regeln, JSON-Format de
   (8×7, 8×8, 9×8, 7×8, 4×12).
 - **Anzahl** schwarz/blau/silber/Gefahrenzonen auf der Webseite einstellbar.
   Schwarze Kacheln werden nur so gesetzt, dass alle anderen Kacheln erreichbar bleiben („lösbar“).
-- **Nicht** erzeugt (spätere Phase): Bodenwellen, Hindernisse, Treppen, Brücken, Rampen, Opfer.
+- **Nicht** erzeugt (spätere Phase): Bodenwellen, Hindernisse (nur von Hand im JSON, siehe unten), Treppen, Brücken, Rampen, Opfer.
 - **Seed** für jedes Labyrinth (wiederholbar) + **Speichern-Knopf** (JSON in `simulation/mazes/`).
 
 ## Lauf-Regeln in der Simulation
@@ -94,3 +94,5 @@ Webseiten-Simulation, Fahrphysik, Zufallslabyrinthe, Lauf-Regeln, JSON-Format de
 - Ränder des Labyrinths sind immer Wand.
 - `floor`: `normal`, `black`, `blue`, `silver`, `red`. `start_dir` (optional, Standard `N`): Startblickrichtung.
 - Optional bei Zufallslabyrinthen: `seed` und `params` (Einstellungen des Generators).
+- Optional `"obstacles": [{"x": 67, "y": 25.7, "r": 3.3}]` (seit 2026-12-07): runde Hindernisse (Dosen) in **cm** ab der linken unteren Ecke des Labyrinths (Kachel (0, 0) = 0–30), Radius in cm. Ultraschall sieht sie im Kegel wie eine Wand (nächster Punkt der Kreisfläche), die Fahrphysik rechnet die Kollision genau
+  (Kreis gegen Roboter-Rechteck, der Roboter rutscht an der Tangente, kann sich um eine hängende Kette drehen; Zähler `contacts`, Ereignis „Hindernis berührt“). Die Webseite zeigt die echte Lage als Ring, die erkannte als rote Dose. Beispiel `simulation/mazes/dosen.json`. Der Generator setzt keine Hindernisse.

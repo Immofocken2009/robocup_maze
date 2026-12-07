@@ -7,5 +7,5 @@
     {"x": 0, "y": 1, "walls": "EW"}, {"x": 1, "y": 1, "walls": "NSEW"}, {"x": 2, "y": 1, "walls": "NSEW"}, {"x": 3, "y": 1, "walls": "NSEW"}, {"x": 4, "y": 1, "walls": "EW"},
     {"x": 0, "y": 2, "walls": "NW"}, {"x": 1, "y": 2, "walls": "NS"}, {"x": 2, "y": 2, "walls": "NS"}, {"x": 3, "y": 2, "walls": "NS"}, {"x": 4, "y": 2, "walls": "NE"}
   ],
-  "obstacles": [{"x": 75, "y": 25.7, "r": 3.3}, {"x": 83, "y": 64.3, "r": 3.3}]
+  "obstacles": [{"x": 67, "y": 25.7, "r": 3.3}]
 }

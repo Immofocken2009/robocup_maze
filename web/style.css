@@ -212,6 +212,7 @@ canvas { display: block; max-width: 100%; }
 .sw.tile { background: var(--tile); }
 .sw.unknown { background: var(--unknown); }
 .sw.frontier { border: 1.5px dashed var(--frontier); background: transparent; }
+.sw.can { background: var(--can); border-radius: 50%; }
 .sw.black { background: var(--black); }
 .sw.blue { background: var(--blue); }
 .sw.silver { background: var(--silver); }

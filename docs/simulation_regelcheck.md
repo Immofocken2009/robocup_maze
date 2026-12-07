@@ -20,7 +20,7 @@ Status: **OK** = entspricht der Regel · **TEIL** = vereinfacht oder nur zum Tei
 | Wände, Feldelemente **und Kacheln** vor dem Lauf ändern (Final 4.1.6, Draft 3.3.6) | Labyrinth ist während des Laufs und zwischen Läufen fest | FEHLT |
 | Feldgröße | frei einstellbar, Vorschläge 8×7, 8×8, 9×8, 7×8, 4×12; das Regelwerk 2027 nennt keine Größe (offizielle Felder 2026: 4×12 bis 9×8, ca. 44 Kacheln) | OK |
 | Mehrere Ebenen, Rampen (≤ 25°), Treppen (≤ 2 cm, Platte < 25°), Brücken (lichte Höhe ≥ 25 cm) (3.1.5, 3.2.7, 3.4.6–9) | **nicht vorhanden** (eine Ebene, Karte ohne dritte Koordinate) | FEHLT |
-| Bodenwellen ≤ 1 cm, Hindernisse ≥ 15 cm mit Platzierungsregel, bewegliche Hindernisse (3.4.1–5) | nicht vorhanden | FEHLT |
+| Bodenwellen ≤ 1 cm, Hindernisse ≥ 15 cm mit Platzierungsregel, bewegliche Hindernisse (3.4.1–5) | Hindernisse: runde Dosen von Hand im JSON (`obstacles`), Platzierungsregel nicht geprüft, Generator setzt keine; Bodenwellen, bewegliche Hindernisse nicht vorhanden | TEILWEISE |
 | Boden: Höhenversatz bis 3 mm, Löcher ca. 5 mm, glatt oder rau (3.2.1) | nicht vorhanden | FEHLT |
 | Farbkacheln schwarz/blau/silber/rot (3.2) | alle vier, Farben als Messwerte im Farbsensor-Nachbau | OK |
 | Schwarze Kacheln nur so, dass die Lösung möglich bleibt (5.3.7) | `_place_black`: alle übrigen Kacheln bleiben erreichbar, Start nie schwarz | OK |
