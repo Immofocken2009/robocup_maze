@@ -194,6 +194,7 @@ robocup/
 ├── tools/                 # Testprogramme (Motoren, Sensoren, Farbkalibrierung), calibrate_ultrasonic.py
 │                          #   (Ultraschall kalibrieren), replay_run.py (Lauf nachrechnen),
 │                          #   test_gyro.py (Einbaulage, Achse, Vorzeichen, Skalierung einmessen; auch `call.py --gyro`),
+│                          #   dosen_sim.py (Dosen-Szenarien in der Simulation, mit/ohne Funktion vergleichen: python3 -m tools.dosen_sim),
 │                          #   test_obstacle.py (echte Dose ausmessen: dreht auf der Stelle und schreibt logs/dosen_messung.txt),
 │                          #   cam_experiment.py + cam_scenarios/ (Versuchswerkzeug für die Kamera-Session, Plan plaene/kamera_fahrverhalten; nie am Roboter gelaufen)
 ├── tests/                 # automatische Tests (unittest), je Modul eine Datei:
