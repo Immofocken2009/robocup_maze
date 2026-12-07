@@ -88,7 +88,9 @@ def draw(img, det: dict, text: str):
     for l in det["lines"]:
         g.line([l["x0"] * k, l["y0"] * k, l["x1"] * k, l["y1"] * k], fill=(255, 210, 63), width=2)
     for e in det["vertical_edges"]:
-        g.line([e["x"] * k, e["y0"] * k, e["x"] * k, e["y1"] * k], fill=(76, 201, 240), width=2)
+        slope, ref = e.get("slope", 0.0), 0.35 * det["h"]          # x gilt für die Zeile 35 % der Höhe (wie auf der Webseite)
+        g.line([(e["x"] + slope * (e["y0"] - ref)) * k, e["y0"] * k, (e["x"] + slope * (e["y1"] - ref)) * k, e["y1"] * k],
+               fill=(76, 201, 240), width=2)
     g.rectangle([0, 0, img.width, 14], fill=(0, 0, 0))
     g.text((3, 1), text, fill=(255, 255, 255))
     return img
