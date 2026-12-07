@@ -36,7 +36,7 @@ class StateMixin:
             "wall_threshold": config.WALL_THRESHOLD_CM,
             "warnings": [],
             "pose": {"x": 0, "y": 0, "dir": 0},
-            "map": {"tiles": [], "walls": [], "frontier": [], "planned": [], "checkpoint": None},
+            "map": {"tiles": [], "walls": [], "frontier": [], "planned": [], "checkpoint": None, "obstacles": []},
             "events": [],
             "mode": "bereit",
         }
@@ -118,6 +118,9 @@ class StateMixin:
                     "frontier": [list(p) for p in frontier],
                     "planned": [list(p) for p in e.planned],
                     "checkpoint": list(e.last_checkpoint) if e.last_checkpoint else None,
+                    # Mitte und Radius in Kacheln (die Seite braucht so keine cm-Maße)
+                    "obstacles": [{"x": p[0] + o.dx / config.TILE_SIZE_CM, "y": p[1] + o.dy / config.TILE_SIZE_CM,
+                                   "r": o.r / config.TILE_SIZE_CM} for p, o in maze.obstacles.items()],
                 },
                 events=list(e.events)[-30:],
                 stats={"visited": len(maze.visited), "frontier": len(frontier)},

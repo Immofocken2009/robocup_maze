@@ -103,7 +103,7 @@ class Recording:
                     for tile in msg["map"].get("tiles", []):
                         xs.append(tile["x"])
                         ys.append(tile["y"])
-                    for x, y in msg["map"].get("frontier", []):
+                    for x, y in msg["map"].get("frontier", []) + [[round(o["x"]), round(o["y"])] for o in msg["map"].get("obstacles", [])]:
                         xs.append(x)
                         ys.append(y)
                 if "events" in msg:

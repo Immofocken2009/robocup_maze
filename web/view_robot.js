@@ -119,6 +119,7 @@ const robot = {
     const xs = [0, s.pose.x], ys = [0, s.pose.y];
     for (const t of mp.tiles) { xs.push(t.x); ys.push(t.y); }
     for (const [x, y] of mp.frontier) { xs.push(x); ys.push(y); }
+    for (const o of mp.obstacles || []) { xs.push(Math.round(o.x)); ys.push(Math.round(o.y)); }
     const x0 = Math.min(...xs), y0 = Math.min(...ys);
     // mindestens 4 × 4 Kacheln, damit die Karte am Anfang nicht riesig wird
     const w = Math.max(4, Math.max(...xs) - x0 + 1), h = Math.max(4, Math.max(...ys) - y0 + 1);

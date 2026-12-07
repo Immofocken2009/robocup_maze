@@ -1,0 +1,11 @@
+{
+  "width": 5, "height": 3,
+  "start": [0, 0],
+  "start_dir": "E",
+  "tiles": [
+    {"x": 0, "y": 0, "walls": "SW"}, {"x": 1, "y": 0, "walls": "NS"}, {"x": 2, "y": 0, "walls": "NS"}, {"x": 3, "y": 0, "walls": "NS"}, {"x": 4, "y": 0, "walls": "SE"},
+    {"x": 0, "y": 1, "walls": "EW"}, {"x": 1, "y": 1, "walls": "NSEW"}, {"x": 2, "y": 1, "walls": "NSEW"}, {"x": 3, "y": 1, "walls": "NSEW"}, {"x": 4, "y": 1, "walls": "EW"},
+    {"x": 0, "y": 2, "walls": "NW"}, {"x": 1, "y": 2, "walls": "NS"}, {"x": 2, "y": 2, "walls": "NS"}, {"x": 3, "y": 2, "walls": "NS"}, {"x": 4, "y": 2, "walls": "NE"}
+  ],
+  "obstacles": [{"x": 75, "y": 25.7, "r": 3.3}, {"x": 83, "y": 64.3, "r": 3.3}]
+}

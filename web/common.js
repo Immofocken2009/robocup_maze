@@ -55,7 +55,7 @@ function readColors() {
   colors = {
     tile: v("--tile"), unknown: v("--unknown"), wall: v("--wall"), truth: v("--truth"),
     robot: v("--robot"), robotMark: v("--robot-mark"), path: v("--path"),
-    frontier: v("--frontier"), muted: v("--muted"),
+    frontier: v("--frontier"), muted: v("--muted"), can: v("--can"),
     floors: { normal: v("--tile"), black: v("--black"), blue: v("--blue"),
               silver: v("--silver"), red: v("--red") },
   };
@@ -155,6 +155,30 @@ class MapCanvas {
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText(text, this.px(x) + T / 2, this.py(y) + T / 2);
+  }
+
+  // Dosen und andere Hindernisse: Mitte (x, y) in Kacheln, Radius in Kacheln. truth = echte Lage in der Simulation (nur Umriss)
+  cans(list, truth = false) {
+    const c = this.ctx, T = this.T;
+    for (const o of list || []) {
+      const x = this.px(o.x) + T / 2, y = this.py(o.y) + T / 2, r = o.r * T;
+      c.beginPath();
+      c.arc(x, y, r, 0, 2 * Math.PI);
+      if (truth) {
+        c.strokeStyle = colors.truth;
+        c.lineWidth = 1.5;
+        c.stroke();
+        continue;
+      }
+      c.fillStyle = colors.can;
+      c.fill();
+      c.strokeStyle = colors.robotMark;
+      c.lineWidth = 1.5;
+      c.stroke();
+      c.beginPath();
+      c.arc(x, y, r * 0.55, 0, 2 * Math.PI);    // Deckel: so ist die Dose nicht mit einer Wand oder dem Roboter zu verwechseln
+      c.stroke();
+    }
   }
 
   frontier(list) {
@@ -325,6 +349,7 @@ function drawRobotMap(m, s, pose) {
   m.label(0, 0, "S");
   m.frontier(mp.frontier);
   m.knownWalls(mp.walls);
+  m.cans(mp.obstacles);
   m.path(pose, mp.planned);
   if (pose) m.robot(pose);
 }

@@ -14,6 +14,7 @@
   --tile: #ffffff;
   --unknown: #cdd2d5;
   --wall: #a87b4f;
+  --can: #d9534f;
   --truth: #9aa3a8;
   --robot: #f5c400;
   --robot-mark: #1f2a30;
@@ -40,6 +41,7 @@
     --tile: #2c3439;
     --unknown: #20272b;
     --wall: #c4935f;
+    --can: #e0706c;
     --truth: #4a555b;
     --robot-mark: #1a1f22;
     --path: #e0b100;

@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import config
 from navigation.maze_map import Dir, MazeMap, Pos, TileType, step
-from navigation.obstacles import Obstacle, free_width, lane_for, lanes, relative, to_map
+from navigation.obstacles import Obstacle, to_map
 from navigation.pathfinding import TimeModel, action_kinds, follow, plan_path
 from navigation.robot_interface import MoveStatus, RobotInterface
 
@@ -37,6 +37,7 @@ class Explorer:
         self.contradictions = 0         # Widersprüche zwischen Karte und Messung (Folge: die betroffenen Kacheln werden beim Wiederbesuch neu gemessen)
         self.times = TimeModel()        # gelernte Dauer je Aktionsart (N, F, K, B, T), Streuung, Verlustzeit; siehe plan.md
         self.resense: set[Pos] = set()  # Kacheln, deren Wände beim nächsten Besuch neu gemessen werden (Widerspruch, Lack of Progress)
+        self.turn_retried: set[Pos] = set()    # gesperrte Drehungen, die schon einmal wieder erlaubt wurden
         self.traversed: set[tuple[Pos, Pos]] = set()        # Kanten, über die er gefahren ist (waren sicher offen)
         self.block_walls: list[tuple[Pos, Dir]] = []        # durch „Blockiert“ als Wand eingetragene Kanten (für die Freigabe, wenn kein Weg bleibt)
         self.relaxed: set[tuple[Pos, Pos]] = set()          # schon einmal wieder freigegebene Kanten (je Kante nur einmal)
@@ -92,7 +93,7 @@ class Explorer:
             self._fill_unknown()
             targets = self._targets()
             if not targets:
-                if self._squeeze():
+                if self._retry_turns():
                     continue
                 if self._red_waiting():
                     self.enter_red = True
@@ -240,8 +241,6 @@ class Explorer:
         """Fährt er von `pos` in Richtung `way` vorwärts im schnellen Tempo? Ziel schon besucht, nicht neu zu messen, Kante nicht verdächtig, Gang breit genug.
         (Ein Ort für die Fahrt und für die Zeitschätzung.)"""
         target = step(pos, way)
-        if pos in self.maze.obstacles or target in self.maze.obstacles:
-            return False
         return (config.KNOWN_SPEED_FACTOR > 1.0 and config.TILE_SIZE_CM - config.WALL_THICKNESS_CM >= config.STEP_TURN_GANG_CM
                 and target in self.maze.visited
                 and target not in self.resense and pos not in self.resense and not self.maze.blocked(pos, way))
@@ -263,7 +262,8 @@ class Explorer:
         avoid = {TileType.BLACK} if self.enter_red else {TileType.BLACK, TileType.RED}
         known = not backward and self._known_fast(self.pos, way)
         self.robot.speed_factor = config.KNOWN_SPEED_FACTOR if known else 1.0     # bekannte Strecke: schneller (die Ziel-Kachel ist befahren)
-        self.robot.lanes = self._lanes(way, backward)
+        self.robot.unexplored_ahead = not backward and self._unexplored(target)
+        self.robot.echo_is_obstacle = self._obstacle_in_view()
         result = self.robot.backward() if backward else self.robot.forward(avoid)
         self.trace("ergebnis", ziel=target, status=result.status.name,
                    boden=result.floor.value if result.floor else None, **({"rückwärts": True} if backward else {}))
@@ -393,11 +393,12 @@ class Explorer:
                 self.resense.update(edge)
                 self._log(f"Kein Weg: Wand bei {pos} nach {d.name} wieder als offen angenommen (er ist dort gefahren)")
                 freed = True
-        return freed or self._squeeze()
+        return freed or self._retry_turns()
 
     def _read_walls(self) -> dict[str, bool | None]:
         """Wände messen. None = unbekannt: der Roboter meldet den Sensor als ausgefallen (lange kein Echo) oder der Sensor widerspricht
         der Karte (`_trusted`). Merkt sich in `down`, welche Seiten unbekannt waren."""
+        self.robot.unexplored_ahead = self._unexplored(step(self.pos, self.heading))
         measured = self._trusted(self.robot.read_walls())
         if self.robot.sighting is not None:
             seen, self.robot.sighting = self.robot.sighting, None
@@ -457,42 +458,47 @@ class Explorer:
 
     # --- Hindernisse ------------------------------------------------------------
 
-    def _add_obstacle(self, way: Dir, seen, source: str) -> bool:
-        """Gemessenes Hindernis in die Karte eintragen. False = dort steht schon eines (der Versuch vorbeizufahren ging schief) oder es
-        liegt in der eigenen Kachel: dann gilt die alte Behandlung (Wand auf der Kante)."""
-        if seen.along <= config.TILE_SIZE_CM / 2:
+    def _obstacle_in_view(self) -> bool:
+        """Steht in Blickrichtung (bis zwei Kacheln, ohne Wand dazwischen) ein bekanntes Hindernis?"""
+        if not self.maze.obstacles:
             return False
+        pos = self.pos
+        for _ in range(2):
+            if self.maze.wall(pos, self.heading):
+                return False
+            pos = step(pos, self.heading)
+            if pos in self.maze.obstacles:
+                return True
+        return False
+
+    def _unexplored(self, tile: Pos) -> bool:
+        return tile not in self.maze.visited and tile not in self.maze.obstacles
+
+    def _add_obstacle(self, way: Dir, seen, source: str) -> bool:
+        """Gemessenes Hindernis in die Karte eintragen. False = es liegt in der eigenen Kachel oder die Kachel voraus ist schon befahren:
+        dann gilt die alte Behandlung (Wand auf der Kante)."""
         tile = step(self.pos, way)
-        if tile in self.maze.obstacles:
+        if seen.along <= config.TILE_SIZE_CM / 2 or not self._unexplored(tile):
             return False
         dx, dy = to_map(seen.lateral, seen.along - config.TILE_SIZE_CM, way)
-        ob = Obstacle(tile, dx, dy, seen.r, source)
-        self.maze.obstacles[tile] = ob
+        self.maze.obstacles[tile] = Obstacle(tile, dx, dy, seen.r, source)
         self.maze.set_wall(self.pos, way, False)        # ein Hindernis ist keine Wand
-        side = "rechts" if relative(ob, way)[0] > 0 else "links"
-        plan = "fahre daran vorbei" if lane_for(ob, way, self.maze.obstacle_margin) is not None else "meide die Kachel"
-        self.trace("hindernis_karte", kachel=tile, dx=dx, dy=dy, radius=seen.r, quelle=source, frei=free_width(ob, way), plan=plan)
-        self._log(f"Hindernis in {tile} ({side}), {free_width(ob, way):.0f} cm frei: {plan}")
+        side = "rechts" if seen.lateral > 0 else "links"
+        self.trace("hindernis_karte", kachel=tile, dx=dx, dy=dy, radius=seen.r, quelle=source)
+        self._log(f"Hindernis in {tile} ({side}): meide die Kachel")
         return True
-
-    def _lanes(self, way: Dir, backward: bool) -> tuple[float, float]:
-        if not self.maze.obstacles:
-            return 0.0, 0.0
-        if not backward:
-            return lanes(self.maze, self.pos, way)
-        drive, end = lanes(self.maze, self.pos, way)       # rückwärts: Versatz aus Sicht der Blickrichtung
-        return -drive, -end
 
     def _near_obstacle(self) -> bool:
         return bool(self.maze.obstacles) and any(p in self.maze.obstacles for p in [self.pos] + [step(self.pos, d) for d in Dir])
 
-    def _squeeze(self) -> bool:
-        """Sonst bliebe etwas unerreichbar: einmal auch knappere Durchfahrten zulassen und gesperrte Drehungen wieder erlauben."""
-        if not (self.maze.obstacles or self.maze.no_turn) or self.maze.obstacle_margin <= config.OBSTACLE_LAST_MARGIN_CM:
+    def _retry_turns(self) -> bool:
+        """Sonst bliebe etwas unerreichbar: gesperrte Drehungen noch einmal erlauben (je Kachel nur einmal)."""
+        again = self.maze.no_turn - self.turn_retried
+        if not again:
             return False
-        self.maze.obstacle_margin = config.OBSTACLE_LAST_MARGIN_CM
-        self.maze.no_turn.clear()
-        self._log("Hindernisse versperren Wege: auch knappe Durchfahrten versuchen")
+        self.turn_retried |= again
+        self.maze.no_turn -= again
+        self._log("Gesperrte Drehungen noch einmal versuchen")
         return True
 
     def _contradiction(self, a: Pos, b: Pos):

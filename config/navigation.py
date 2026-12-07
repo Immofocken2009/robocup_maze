@@ -69,11 +69,11 @@ OBSTACLE_SAME_CM = 3.0              # Echos höchstens so viel länger als das k
 OBSTACLE_SIDE_DEG = 5.0             # Richtung ab diesem Winkel: es steht an der Seitenwand dieser Seite
 OBSTACLE_LOOK_S = 1.2               # so lange zum Hindernis gedreht stehen (Kamerabild in der Aufzeichnung, 1 Bild/s)
 OBSTACLE_LOOK_MAX_DEG = 30.0
-OBSTACLE_PASS_MARGIN_CM = 1.5       # vorbeifahren nur mit so viel Luft je Seite (gemessene Spurtreue ca. +-1,5 cm)
-OBSTACLE_LAST_MARGIN_CM = 0.7       # wenn sonst Kacheln oder der Heimweg unerreichbar wären: einmal auch so knapp versuchen
-OBSTACLE_SHIFT_DEG = 15.0           # seitlich versetzen: so weit wegdrehen
-OBSTACLE_SHIFT_MIN_CM = 0.8         # kleinere Versätze nicht fahren
 OBSTACLE_TURN_FAIL_DEG = 20.0       # fehlt nach einer 90°-Drehung mehr als das, hing er fest (echte Läufe: nie über 2,7°)
+OBSTACLE_REALIGN_DEG = 6.0              # nach dem Anstoßen: ab dieser Abweichung wieder gerade drehen, bevor gemessen wird
+OBSTACLE_FREE_BACK_CM = 4.0             # so weit erst zurück, damit das Gerade-Drehen Platz hat
+OBSTACLE_ECHO_OFFGRID_CM = 0.0          # >0 (erprobt: 11): Echo so weit neben dem Kachelraster nicht zum Halten nehmen, solange voraus unbekannt ist.
+                                        # Aus: es ändert auch ohne Dose das Anhalten (plaene/hindernisse_dosen.md)
 
 # --- Zufallslabyrinth ---
 FIELD_SIZES_2026 = [(8, 7), (8, 8), (9, 8), (7, 8), (4, 12)]   # offizielle Felder 2026

@@ -25,7 +25,8 @@ class MoveResult:
 
 
 class RobotInterface(ABC):
-    lanes = (0.0, 0.0)      # (seitlicher Versatz während der nächsten Fahrt, am Ziel) in cm, rechts positiv; setzt der Explorer an Hindernissen
+    unexplored_ahead = True # Kachel voraus noch nie befahren und ohne bekanntes Hindernis (setzt der Explorer): nur dort wird eines gesucht
+    echo_is_obstacle = False # in Blickrichtung steht ein bekanntes Hindernis: sein Echo ist keine Wand, Halt nach Encoder
     sighting = None         # beim Wändemessen gefundenes Hindernis voraus; der Explorer holt es ab und setzt es zurück
     speed_factor = 1.0      # Fahrtempo vorwärts relativ zum Normalen; der Explorer setzt es > 1 auf bekannten Strecken (kachelweise Roboter ignorieren es)
 

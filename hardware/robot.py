@@ -22,7 +22,7 @@ from itertools import cycle
 import config
 from hardware import obstacle
 from hardware.color_sensor import COLOR_TO_TILE, ColorSensor
-from hardware.drive_math import (EchoWatch, StallWatch, arrival_fix, arrival_target, centering_plan, stop_distance,  # noqa: F401
+from hardware.drive_math import (EchoWatch, StallWatch, arrival_fix, arrival_target, centering_plan, off_grid, stop_distance,  # noqa: F401
                                  stop_distance_back, stop_median)
 from hardware.gyro import GAP
 from hardware.motors import Motors
@@ -130,7 +130,7 @@ class RealRobot(RobotInterface):
         self._moved_since_yaw = False   # Motoren seit dem letzten Gyro-Winkel an gewesen (fehlen Messungen, kann er sich gedreht haben)
         self.light = 0              # Helligkeit der Identification Light in % (nur Anzeige)
         self.speed_factor = 1.0     # Fahrtempo vorwärts (Explorer setzt es > 1 auf bekannten Strecken)
-        self.lanes, self.lane_now, self.sighting, self._turn_missing = (0.0, 0.0), 0.0, None, 0.0     # Hindernisse
+        self.sighting, self._turn_missing = None, 0.0      # Hindernisse
 
     def _watch_echoes(self):
         """Jede Ultraschallmessung (auch die in median, median_fast, read_all) an den EchoWatch melden. Die Messung selbst bleibt unverändert
@@ -190,7 +190,7 @@ class RealRobot(RobotInterface):
         self.rear_free_cm = None
         self.front_free_cm = None
         self._front_fresh = None
-        self.lanes, self.lane_now, self.sighting, self._turn_missing = (0.0, 0.0), 0.0, None, 0.0
+        self.sighting, self._turn_missing = None, 0.0
         self._tile_reset()
         self._reset_encoder_check()
         self.heading_ref, self.heading_trim, self.turn_lead, self._trim_set = None, 0.0, config.GYRO_TURN_LEAD_DEG, False
@@ -205,7 +205,7 @@ class RealRobot(RobotInterface):
         alten Kachel und einen alten Rückraum. `blind_streak` bleibt (der Sensorausfall hängt nicht vom Ort ab)."""
         self._wall_values = None
         self._judge_reset()
-        self.lanes, self.lane_now, self.sighting = (0.0, 0.0), 0.0, None
+        self.sighting = None
         self.rear_free_cm = None
         self.front_free_cm = None
         self._front_fresh = None
@@ -454,11 +454,40 @@ class RealRobot(RobotInterface):
 
     def _find_obstacle(self, front: float | None):
         """Echo vorne, wo keine Wand stehen kann: noch einmal messen, dann ausmessen und ansehen. None = kein Hindernis."""
-        if not config.OBSTACLE_ASSIST or not obstacle.suspicious_front(front):
+        if not self._may_be_obstacle() or not obstacle.suspicious_front(front):
             return None
         if not obstacle.suspicious_front(self.us.median_fast("front")):
             return None
         return self._measure_obstacle()
+
+    def _may_be_obstacle(self) -> bool:
+        """Hindernisse werden nur gesucht, wo er noch nie war: durch eine besuchte Kachel ist er schon gefahren."""
+        return config.OBSTACLE_ASSIST and self.unexplored_ahead
+
+    def _off_heading(self) -> float:
+        """Grad bis zur Sollrichtung (rechts positiv). 0 ohne Gyro oder wenn voraus kein Hindernis stehen kann."""
+        if not self._may_be_obstacle() or self.gyro is None or self._ref() is None:
+            return 0.0
+        return self.heading_ref + self.heading_trim - self.yaw
+
+    def _retreat(self, back: float) -> bool:
+        """Nach dem Blockieren zurück zum Fahrtbeginn. Hat ihn der Anstoß verdreht (an einer runden Dose dreht er um die hängende
+        Kette), erst ein Stück lösen und gerade drehen, sonst fährt er schräg zurück und misst danach in die falsche Richtung.
+        True = er schaut wieder in Fahrtrichtung."""
+        if back >= 0.5:
+            first = min(back, config.OBSTACLE_FREE_BACK_CM)
+            off = self._off_heading()
+            if abs(off) > config.OBSTACLE_REALIGN_DEG and back - first >= 0.5:
+                self.drive_cm(-first)
+                self._rotate(self._off_heading())
+                self.drive_cm(-(back - first))
+            else:
+                self.drive_cm(-back)
+        off = self._off_heading()
+        if abs(off) > config.OBSTACLE_REALIGN_DEG:
+            self.trace("gerade_nach_anstoss", fehler=off)
+            self._rotate(off)
+        return abs(self._off_heading()) <= config.OBSTACLE_REALIGN_DEG
 
     def _measure_obstacle(self):
         seen = obstacle.measure(self)
@@ -467,25 +496,17 @@ class RealRobot(RobotInterface):
         obstacle.look_at(self, seen)
         return seen
 
-    def _change_lane(self, lane: float) -> bool:
-        if obstacle.shift_lane(self, lane - self.lane_now):
-            self.lane_now = lane
-            return True
-        return False
-
     def _drive_forward(self, avoid: set[TileType]) -> MoveResult:
-        lane, lane_end = self.lanes
-        if lane != self.lane_now and not self._change_lane(lane):
-            return MoveResult(MoveStatus.BLOCKED)
         values, front, source = self._start_values()
-        if lane:
-            front = None                        # beim Vorbeifahren sieht der Sensor vorne das Hindernis: Halt nach Encoder
-        elif (seen := self._find_obstacle(front)) is not None:
+        if (seen := self._find_obstacle(front)) is not None:
             return MoveResult(MoveStatus.BLOCKED, obstacle=seen)
         if front is not None and front < config.WALL_THRESHOLD_CM:
             self.set_action("Wand vorne", f"{front:.1f} cm")
             return MoveResult(MoveStatus.BLOCKED, measured=True)
-        stop_at = stop_distance(front, 0.0)
+        # Echo passt in kein Kachelraster und voraus ist unbekannt: vermutlich eine Dose, die Rasterwerte daneben nicht zum Halten nehmen
+        limit = config.OBSTACLE_ECHO_OFFGRID_CM
+        odd = limit > 0 and self._may_be_obstacle() and front is not None and off_grid(front) > limit
+        stop_at = None if odd or self.echo_is_obstacle else stop_distance(front, 0.0)
         last_grid = stop_at                     # Raster der letzten Messung vorne (None = keine Wand in Reichweite)
         grid_hist: deque[float] = deque([] if stop_at is None else [stop_at], maxlen=config.FRONT_STOP_MEDIAN)
         prev_front: tuple[float, float] | None = None if front is None else (0.0, front)    # (gefahrene cm, Abstand vorne) der letzten Messung
@@ -497,7 +518,6 @@ class RealRobot(RobotInterface):
         l0, r0 = self._positions()
         base = 0.0                              # schon gefahrene cm vor l0/r0 (nach dem Zurücksetzen bei Wandkontakt neu gesetzt)
         steering = Steering(self.corridor_cm)
-        steering.lane = lane
         heading = HeadingEstimate()
         herr = self._steer_heading()            # Abweichung von der Sollrichtung nach Gyro für die Lenkung (None: ohne Gyro oder abgeschaltet)
         for side in ("left", "right"):          # erste Seitenmessung, zählt nach der zweiten
@@ -512,7 +532,7 @@ class RealRobot(RobotInterface):
         retry_angle = 0.0                       # Drehung der Rückzüge gegen die Richtung beim Start (Grad, rechts positiv)
         arrived: float | None = None            # Abstand vorne bei der Ankunft (Fortschrittsprüfung), `_settle` nutzt ihn mit
         self.set_action("fährt vorwärts", f"{stop_text}, {STEER_TEXT[steering.mode]}")
-        order = cycle(("left", "right") if lane else ("front", "left", "front", "right"))
+        order = cycle(("front", "left", "front", "right"))
         corr, mode = 0.0, steering.mode
         bad, last_color_t = 0, 0.0
         stall = StallWatch(self._stall_clock)
@@ -538,8 +558,6 @@ class RealRobot(RobotInterface):
                         self._rotate(-retry_angle)      # wieder in der Richtung vom Fahrtbeginn (nach einem Rückzug dieser Fahrt)
                         retry_angle = 0.0
                     self.drive_cm(-(base + self._travelled(l0, r0)))
-                    if self.lane_now:
-                        self._change_lane(0.0)
                     return MoveResult(MoveStatus.AVOIDED, tile)
 
             # Ultraschall: abwechselnd vorne und seitlich
@@ -548,7 +566,9 @@ class RealRobot(RobotInterface):
                 cm = self.us.measure(side)
                 travelled = base + self._travelled(l0, r0)
                 if side == "front":
-                    grid = stop_distance(cm, travelled)
+                    grid = None if self.echo_is_obstacle else stop_distance(cm, travelled)
+                    if odd and cm is not None and off_grid(travelled + cm) > config.FORWARD_TOLERANCE_CM:
+                        grid = None
                     last_grid = grid
                     if cm is not None:
                         # Sprung nach oben: der Abstand wuchs, statt mit der Fahrt zu sinken (Echo von einer anderen, weiter entfernten Wand
@@ -616,7 +636,6 @@ class RealRobot(RobotInterface):
                                                         # nach rutschenden Ketten nicht mit dem echten Weg überein)
                 corridor = steering.corridor
                 steering = Steering(corridor)
-                steering.lane = self.lanes[0]
                 steering.corr_at = base
                 heading = HeadingEstimate()
                 heading.at = base
@@ -629,7 +648,7 @@ class RealRobot(RobotInterface):
                 self._judge_reset()
                 if full:                                # an der sicheren Stelle neu messen: Abstand vorne und Haltepunkt
                     front = self.us.median_fast("front")
-                    last_grid = stop_distance(front, base)
+                    last_grid = None if self.echo_is_obstacle else stop_distance(front, base)
                     if last_grid is not None:
                         grid_hist.append(last_grid)
                         stop_at = last_grid
@@ -654,12 +673,9 @@ class RealRobot(RobotInterface):
                     self._rotate(-retry_angle)          # wieder in der Richtung vom Fahrtbeginn, der Explorer geht von gerade aus
                     retry_angle = 0.0
                 back = self._way_back(travelled, front, last_grid is not None)
-                if back >= 0.5:
-                    self.drive_cm(-back)
-                if self.lane_now:
-                    self._change_lane(0.0)
-                    return MoveResult(MoveStatus.BLOCKED)
-                return MoveResult(MoveStatus.BLOCKED, obstacle=self._measure_obstacle() if config.OBSTACLE_ASSIST else None)
+                aligned = self._retreat(back)
+                return MoveResult(MoveStatus.BLOCKED,
+                                  obstacle=self._measure_obstacle() if self._may_be_obstacle() and aligned else None)
 
             # Wie weit noch? Haltepunkt aus der letzten Messung vorne (Encoder begrenzt ihn)
             remaining = stop_at - travelled - config.FORWARD_STOP_LEAD_CM * self.speed_factor     # Nachlauf nach dem Abschalten: früher abschalten
@@ -710,8 +726,6 @@ class RealRobot(RobotInterface):
         if last_grid is not None:
             self._settle(arrived if not fix else None)   # nach einer Drehung neu messen, sonst gilt der Wert der Ankunft
         floor = self._measure_floor()
-        if lane_end != self.lane_now:
-            self._change_lane(lane_end)
         return MoveResult(MoveStatus.OK, floor)
 
     def _way_back(self, net: float, front0: float | None, wall_in_reach: bool) -> float:
@@ -761,7 +775,7 @@ class RealRobot(RobotInterface):
           (`stop_distance_back`). Kein Farbsensor-Stopp, kein Zentrieren vorher.
         - Ketten blockiert / Festfahren vorne: zurück nach vorn (zur Startlage), BLOCKED = Wand hinten."""
         values, front, source = self._start_values()
-        stop_at = stop_distance_back(front, 0.0)
+        stop_at = None if self.echo_is_obstacle else stop_distance_back(front, 0.0)
         last_grid = stop_at
         grid_hist: deque[float] = deque([] if stop_at is None else [stop_at], maxlen=config.FRONT_STOP_MEDIAN)
         stop_text = "Halt nach Abstand vorne" if stop_at is not None else "Halt nach Encoder"
@@ -771,7 +785,6 @@ class RealRobot(RobotInterface):
         l0, r0 = self._positions()
         base = 0.0                              # schon gefahrene cm (positiv) vor l0/r0, nach dem Vorsetzen neu gesetzt
         steering = Steering(self.corridor_cm)
-        steering.lane = self.lanes[0]
         heading = HeadingEstimate(-1)
         for side in ("left", "right"):
             cm = values[side] if values is not None else self.us.measure(side)
@@ -803,7 +816,7 @@ class RealRobot(RobotInterface):
                 cm = self.us.measure(side)
                 travelled = distance()
                 if side == "front":
-                    grid = stop_distance_back(cm, travelled)
+                    grid = None if self.echo_is_obstacle else stop_distance_back(cm, travelled)
                     last_grid = grid
                     if grid is not None:
                         grid_hist.append(grid)
@@ -831,7 +844,6 @@ class RealRobot(RobotInterface):
                 l0, r0 = self.encoders
                 corridor = steering.corridor
                 steering = Steering(corridor)
-                steering.lane = self.lanes[0]
                 steering.corr_at = base
                 heading = HeadingEstimate(-1)
                 heading.at = base

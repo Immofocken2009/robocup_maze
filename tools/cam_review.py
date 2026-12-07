@@ -16,7 +16,7 @@ import config
 from hardware.run_log import list_runs, read_run
 from vision.recording import cam_path
 
-EVENT_CALCS = ("rutscht", "schleift", "kein_fortschritt", "rueckzug", "encoder_ausreisser")
+EVENT_CALCS = ("rutscht", "schleift", "kein_fortschritt", "rueckzug", "encoder_ausreisser", "hindernis")
 OUT_DIR = config.PROJECT_DIR / "logs" / "review"
 
 

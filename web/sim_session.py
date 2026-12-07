@@ -190,6 +190,9 @@ class SimSession:
                 "seed": self.data.get("seed"), "params": self.data.get("params"),
                 "width": w.width, "height": w.height, "start": list(w.start),
                 "tiles": tiles, "reachable": self.reachable, "floating": self.floating,
+                # echte Dosen: Mitte in Kachel-Koordinaten (0 = Mitte der ersten Kachel), Radius in Kacheln
+                "obstacles": [{"x": x / config.TILE_SIZE_CM - 0.5, "y": y / config.TILE_SIZE_CM - 0.5,
+                               "r": r / config.TILE_SIZE_CM} for x, y, r in w.obstacles],
                 "notes": self.notes}
 
     def control_msg(self) -> dict:
@@ -198,6 +201,14 @@ class SimSession:
                 "running": c.running and not self.finished, "started": self.thread is not None,
                 "finished": self.finished, "speed": self.speed, "red_mode": self.red_mode,
                 "noise": self.noise, "slip": self.slip}
+
+    def _obstacle_msg(self, pos, o) -> dict:
+        """Hindernis aus der Karte des Roboters in Labyrinth-Koordinaten (um die Startrichtung gedreht)."""
+        dx, dy = o.dx, o.dy
+        for _ in range(int(self.world.start_dir)):
+            dx, dy = dy, -dx
+        x, y = self.world.to_world(pos)
+        return {"x": x + dx / config.TILE_SIZE_CM, "y": y + dy / config.TILE_SIZE_CM, "r": o.r / config.TILE_SIZE_CM}
 
     def state_msg(self) -> dict:
         w, r, e, hw = self.world, self.robot, self.explorer, self.hardware
@@ -223,6 +234,7 @@ class SimSession:
             "time_limit": config.TIME_LIMIT_S,
             "known_tiles": tiles,
             "known_walls": walls,
+            "known_obstacles": [self._obstacle_msg(p, o) for p, o in e.maze.obstacles.items()],
             "frontier": [list(to_world(p)) for p in e.maze.frontier()],
             "planned": [list(to_world(p)) for p in e.planned],
             "checkpoint": checkpoint,

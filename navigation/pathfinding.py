@@ -9,7 +9,6 @@ from collections.abc import Callable
 
 import config
 from navigation.maze_map import Dir, MazeMap, Pos, TileType, step
-from navigation.obstacles import may_enter, may_turn
 
 State = tuple[Pos, Dir]
 
@@ -43,7 +42,7 @@ def plan_path(maze: MazeMap, pos: Pos, heading: Dir, targets: set[Pos]) -> list[
 
 
 def _moves(maze: MazeMap, pos: Pos, heading: Dir, targets: set[Pos]):
-    if maze.is_passable(pos, heading) and may_enter(maze, pos, heading):
+    if maze.is_passable(pos, heading) and step(pos, heading) not in maze.obstacles:
         nxt = step(pos, heading)
         if nxt in maze.visited or nxt in targets:
             cost = config.PLAN_COST_FORWARD
@@ -56,12 +55,12 @@ def _moves(maze: MazeMap, pos: Pos, heading: Dir, targets: set[Pos]):
     # Nicht über eine Kante mit „blockiert“-Verdacht: hinten ist nichts sichtbar, dort würde er sich verkeilen.
     if maze.is_passable(pos, heading.back()) and not maze.blocked(pos, heading.back()):
         back = step(pos, heading.back())
-        if back in maze.visited and back not in maze.obstacles:     # rückwärts nie in ein Hindernis
+        if back in maze.visited:
             cost = config.PLAN_COST_BACKWARD
             if maze.kind(back) is TileType.BLUE:
                 cost += config.PLAN_COST_BLUE_REVISIT
             yield "B", (back, heading), cost
-    if may_turn(maze, pos):                     # neben einem Hindernis wird nicht gedreht
+    if pos not in maze.no_turn:                 # hier blieb eine Drehung hängen
         yield "L", (pos, heading.left()), config.PLAN_COST_TURN
         yield "R", (pos, heading.right()), config.PLAN_COST_TURN
 

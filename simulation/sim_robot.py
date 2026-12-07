@@ -52,6 +52,8 @@ class SimWorld:
         self.tiles = tiles
         self.start = start
         self.start_dir = start_dir
+        # Hindernisse (Regel 4.4.2), fest am Boden: Kreise (x, y, Radius) in cm ab der Ecke der Kachel (0, 0)
+        self.obstacles: list[tuple[float, float, float]] = []
         # Wand, wenn eine der beiden Kacheln sie einträgt; Rand ist immer Wand.
         self._walls = MazeMap()
         for pos in tiles:
@@ -83,7 +85,9 @@ class SimWorld:
         start = tuple(data["start"])
         if start not in tiles:
             raise ValueError(f"{label}: Start {start} ist keine Kachel")
-        return cls(width, height, tiles, listed, start, Dir[data.get("start_dir", "N")])
+        world = cls(width, height, tiles, listed, start, Dir[data.get("start_dir", "N")])
+        world.obstacles = [(float(o["x"]), float(o["y"]), float(o["r"])) for o in data.get("obstacles", [])]
+        return world
 
     def wall(self, pos: Pos, d: Dir) -> bool:
         return self._walls.wall(pos, d) is not False

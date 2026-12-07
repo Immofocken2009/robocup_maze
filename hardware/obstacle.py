@@ -1,7 +1,7 @@
-"""Hindernisse erkennen, ausmessen, ansehen und seitlich versetzen (Plan plaene/hindernisse_dosen.md).
+"""Hindernisse erkennen, ausmessen und ansehen (Plan plaene/hindernisse_dosen.md).
 
 Wird nur aktiv, wenn es einen Anlass gibt: ein Echo vorne in einem Abstand, an dem im Kachelraster keine Wand stehen kann, eine Fahrt,
-die festhing, oder eine geplante Vorbeifahrt. Ohne Anlass kommt hier kein einziger Hardware-Aufruf dazu.
+die festhing, und nur Richtung einer noch nie befahrenen Kachel. Ohne Anlass kommt hier kein einziger Hardware-Aufruf dazu.
 
 Ausmessen: auf der Stelle in Schritten nach links und rechts drehen und jedes Mal vorne messen. Das Hindernis erscheint nur in einem
 Teil der Winkel; dessen Mitte gibt die Richtung (unabhängig davon, wie breit der Schallkegel ist), das kürzeste Echo den Abstand.
@@ -98,29 +98,3 @@ def look_at(robot, seen: Sighting):
         robot._check()
         robot.clock.sleep(0.05)
     robot._rotate(-turn)
-
-
-def shift_lane(robot, delta: float) -> bool:
-    """Um `delta` cm zur Seite versetzen (positiv = rechts), Blickrichtung und Lage längs bleiben: wegdrehen, ein Stück rückwärts
-    (oder vorwärts, wenn hinten nichts bekannt ist), zurückdrehen, die Strecke wieder ausgleichen. False = kein Platz dafür."""
-    if abs(delta) < config.OBSTACLE_SHIFT_MIN_CM:
-        return True
-    angle = config.OBSTACLE_SHIFT_DEG
-    dist = abs(delta) / math.sin(math.radians(angle))
-    side = 1 if delta > 0 else -1
-    rear = robot._rear_room(None)
-    front = robot.us.median_fast("front")
-    if rear >= dist:
-        turn, drive = -angle * side, -dist      # rückwärts nach rechts = vorher nach links drehen
-    elif front is None or front >= dist + config.TURN_FRONT_MIN_CM:
-        turn, drive = angle * side, dist
-    else:
-        robot.trace("spur", versatz=delta, ging=False, hinten=rear, vorne=front)
-        return False
-    robot.trace("spur", versatz=delta, ging=True, winkel=turn, strecke=drive)
-    robot.set_action("weicht seitlich aus", f"{abs(delta):.1f} cm {'rechts' if side > 0 else 'links'}")
-    robot._rotate(turn)
-    robot.drive_cm(drive)
-    robot._rotate(-turn)
-    robot.drive_cm(-drive * math.cos(math.radians(angle)))
-    return True

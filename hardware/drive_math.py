@@ -22,6 +22,12 @@ def stop_distance(front_cm: float | None, travelled: float) -> float | None:
     return max(config.TILE_SIZE_CM - tolerance, min(config.TILE_SIZE_CM + tolerance, stop))
 
 
+def off_grid(front_cm: float) -> float:
+    """Wie weit ein Abstand vorne neben dem Kachelraster liegt (cm, 0 bis halbe Kachel). Eine Wand bei mittig stehendem Roboter: 0."""
+    half = config.TILE_SIZE_CM / 2
+    return abs((front_cm - config.FRONT_CENTER_CM + half) % config.TILE_SIZE_CM - half)
+
+
 def stop_distance_back(front_cm: float | None, travelled: float) -> float | None:
     """Wie `stop_distance`, aber rückwärts: der Abstand vorne WÄCHST mit der gefahrenen Strecke. Fahrstrecke (ab Start der
     Fahrt), bei der der Roboter mittig auf der Kachel hinter ihm steht, aus einer Messung vorne nach `travelled` cm: die

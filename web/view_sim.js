@@ -89,6 +89,8 @@ const sim = {
       for (const t of world.tiles) for (const d of t.walls) m.wall(t.x, t.y, d);
     }
     if (state) m.knownWalls(state.known_walls);
+    if (showTruth) m.cans(world.obstacles, true);
+    if (state) m.cans(state.known_obstacles);
 
     const pose = this.anim.pose(now);
     if (state) m.path(pose, state.planned);

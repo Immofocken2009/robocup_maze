@@ -161,6 +161,10 @@ class SimBody:
         self._slip_back = 0.0
         self.segments = _wall_segments(world)
         self.near = _near(world, self.segments)
+        self.obstacles = world.obstacles
+        self.contacts = 0               # wie oft er neu an ein Hindernis gestoßen ist
+        self._contact_at = -math.inf
+        self._hit_obstacle = False
         # Schiedsrichter
         self.time = 0.0
         self.tile: Pos = world.start
@@ -215,7 +219,16 @@ class SimBody:
             d = math.hypot(wx, wy)
             if d > 1e-9 and (wx * dx + wy * dy) / d >= cos_half:
                 best = min(best, d)
-        return best - WALL_HALF
+        best -= WALL_HALF
+        for ox, oy, r in self.obstacles:        # wie eine Wand: der nächste Punkt der runden Fläche, wenn sie in den Kegel ragt
+            wx, wy = ox - px, oy - py
+            d = math.hypot(wx, wy)
+            if d <= r:
+                continue
+            off = math.acos(max(-1.0, min(1.0, (wx * dx + wy * dy) / d))) - math.asin(r / d)
+            if off <= math.radians(US_CONE_DEG):
+                best = min(best, d - r)
+        return best
 
     def color_point(self) -> tuple[float, float]:
         return self.point(0, LENGTH / 2 - config.COLOR_INSET_CM)
@@ -325,6 +338,8 @@ class SimBody:
         """Stößt die Kette (links = 0, rechts = 1) vorne bzw. hinten an eine Wand?"""
         lateral = (-1 if track == 0 else 1) * WIDTH / 2
         px, py = self.point(lateral, direction * (LENGTH / 2 + 0.3))
+        if any(math.hypot(px - ox, py - oy) < r for ox, oy, r in self.obstacles):
+            return True
         return any(_dist(px, py, seg) < WALL_HALF for seg in self._segments_near(self.x, self.y))
 
     def _collides(self, x: float, y: float, heading: float, soft: float = 0.0) -> Segment | None:
@@ -343,6 +358,17 @@ class SimBody:
                 gap = math.hypot(max(abs(lat) - WIDTH / 2, 0.0), max(abs(lon) - LENGTH / 2, 0.0))
                 if gap < WALL_HALF - soft:
                     return seg
+        self._hit_obstacle = False
+        for ox, oy, r in self.obstacles:        # genau: Abstand Kreismitte zum Rechteck (die Umrisspunkte liegen zu weit auseinander)
+            lat = (ox - x) * rx + (oy - y) * ry
+            lon = (ox - x) * fx + (oy - y) * fy
+            if math.hypot(max(abs(lat) - WIDTH / 2, 0.0), max(abs(lon) - LENGTH / 2, 0.0)) < r - soft:
+                nx, ny = x - ox, y - oy
+                n = math.hypot(nx, ny) or 1.0
+                nx, ny = nx / n, ny / n
+                qx, qy = ox + nx * r, oy + ny * r
+                self._hit_obstacle = True
+                return (qx - ny * 5, qy + nx * 5, qx + ny * 5, qy - nx * 5)     # Tangente: daran kann er entlangrutschen
         return None
 
     def _move(self, dx: float, dy: float, heading: float) -> bool:
@@ -351,6 +377,11 @@ class SimBody:
         if seg is None:
             self.x, self.y, self.heading = self.x + dx, self.y + dy, heading
             return True
+        if self._hit_obstacle:
+            if self.time - self._contact_at > 1.0:
+                self.contacts += 1
+                self.on_event("Hindernis berührt")
+            self._contact_at = self.time
         if (abs(heading - self.heading) > 0.3 and math.hypot(dx, dy) < 0.05
                 and self._collides(self.x + dx, self.y + dy, heading, CORNER_SOFT_CM)):
             return True     # Drehen auf der Stelle, Ecke streift die Wand: Ketten rutschen, Encoder zählen, er dreht nicht
