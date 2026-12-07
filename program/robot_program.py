@@ -189,11 +189,15 @@ class RobotProgram(StateMixin, LinkMixin):
 
     def shutdown(self):
         self.closing = True
+        if self.robot:
+            self.robot.interrupt("stop")    # zuerst anhalten: das Schließen der Kamera kann lange dauern
+            # Der Arbeits-Thread schließt den Lauf selbst ab (Kamerabilder zu Ende schreiben, bis 20 s). Die Kamera darf erst
+            # danach zu, sonst liest niemand mehr ihre letzten Indexzeilen.
+            if not self.rec.closed.wait(config.SHUTDOWN_REC_WAIT_S):
+                log.warning("Aufzeichnung nach %.0f s noch offen", config.SHUTDOWN_REC_WAIT_S)
         if self.camera:
             self.camera.close()
         if self.robot:
-            self.robot.interrupt("stop")
-            self.rec.closed.wait(1.0)       # Aufzeichnung fertig schreiben
             time.sleep(0.1)
         self._close_parts()
         if self.buttons:

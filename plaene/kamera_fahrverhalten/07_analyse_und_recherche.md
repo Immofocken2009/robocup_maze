@@ -3,18 +3,17 @@
 Zusammenfassung dreier Subagenten (Code nur gelesen; zwei Internetrecherchen). Nichts davon ist umgesetzt.
 Quellenmarken: **[Q]** Original gelesen, **[S]** nur Suchauszug (vor Verwendung prüfen), **[E]** Einschätzung.
 
-## 0. Zuerst klären: sieht die Kamera über die Wände?
-- Regel 5.2.6 (Final): „Robots may not have any sensors or devices that enable them to "see" over walls.“ (`docs/regelwerk_2027.md` nennt sie 4.2.10.)
-- Rechnung: Kamera 4,5 cm hoch, 41° senkrechter Bildwinkel, waagerecht montiert: ab ca. **21 cm** Abstand reicht das Bild über eine 12,5-cm-Wand (15-cm-Wand: ab ca. 28 cm). Auf echten Bildern ist Raumhintergrund über den Wänden zu sehen. Die Neigung ist nicht gemessen.
-- `docs/nicht_erlaubt_aktuell.md` (C2) behauptet das Gegenteil. **Entscheidung Projektinhaber:** Kamera ca. 20° nach unten neigen (entwertet die Eichung, neu einzeichnen) oder im Wettkampf `CAM_ENABLED = False`; ggf. beim Veranstalter fragen. Ob ein Software-Zuschnitt reicht, ist offen.
+## 0. Sieht die Kamera über die Wände? (entschieden)
+- Regel 5.2.6 (Final) verbietet Sensoren, die über Wände sehen. Rechnerisch reicht das waagerechte Bild (4,5 cm hoch, 41°) ab ca. 21 cm Abstand über eine 12,5-cm-Wand.
+- **Entscheidung Projektinhaber 2026-12-07: die Kamera bleibt unverändert, sie ist zulässig.**
 
 ## 1. Stand des Codes
 - `CAM_ASSIST = 0`: die Kamera trägt heute **nichts zum Fahren** bei (Anzeige und Aufzeichnung).
 - Datenfluss: Kindprozess `vision/camera.py` → `Analyzer` → Webseite / `logs/*.cam`; Bewegungsprobe → `hardware/vision_link.py` → `motion_judge.py` → Rückzug in `robot.py` (nur Stufe 2).
 
 **Wirkt heute**
-- `analyse` braucht auf dem Pi ca. 21 ms je Bild (ca. 30 % eines Kerns bei 15 Bildern/s), davon ca. 18 ms die schräge Kantensuche vom 2026-12-06. Der Fahrcode nutzt das Ergebnis nicht. Nachgemessen (40 Bilder): Median 20,1 ms, nur senkrecht 3,8 ms.
-- `program/robot_program.py` `shutdown()`: Kamera wird vor dem Anhalten des Roboters geschlossen; wartet die Aufzeichnung (bis 20 s), läuft der Fahr-Thread weiter (Reihenfolge war schon vor der Aufteilung in `program/` so).
+- `analyse` braucht auf dem Pi ca. 21 ms je Bild (ca. 30 % eines Kerns bei 15 Bildern/s), davon ca. 18 ms die schräge Kantensuche vom 2026-12-06. Der Fahrcode nutzt das Ergebnis nicht. **Behoben 2026-12-07:** gleiche Ergebnisse (153 Bilder identisch), Median 4,3 statt 20,7 ms.
+- `program/robot_program.py` `shutdown()`: Kamera wird vor dem Anhalten des Roboters geschlossen; wartet die Aufzeichnung (bis 20 s), läuft der Fahr-Thread weiter (systemd beendet nach 5 s hart). **Behoben 2026-12-07:** zuerst anhalten.
 - Zeitstempel der Bilder werden nach der Auswertung genommen, nicht bei der Aufnahme.
 - **Eichung 57/66 und 102/121 ist optimistisch:** ein Lauf, ein Licht, geeicht und bewertet auf denselben Bildern; die Zahlen hängen am Verkleinerungsfilter (bilinear aus Vollbildern). Live kommt das Bild aus dem ISP-Strom, `CAM_BLUR_LAPVAR` ist dort ungeprüft. Ein Bewertungsskript liegt nicht im Repo.
 
@@ -44,7 +43,7 @@ Quellenmarken: **[Q]** Original gelesen, **[S]** nur Suchauszug (vor Verwendung 
 | Feste kurze Belichtung (2–5 ms), `AeEnable=False` [Q] Picamera2-Handbuch | weniger Verwischen beim Drehen | billigster Gewinn, Stunden |
 
 ## 4. Empfohlene Reihenfolge [E]
-1. Regel „über Wände sehen“ entscheiden (vor weiterem Einzeichnen).
+1. (erledigt: Kamera bleibt wie sie ist.)
 2. Farbsensor einmessen.
 3. Feste Belichtung, dann Messsitzung E1/E2/E4/E5/E7 mit 15 Bildern/s und `CAM_ASSIST = 1`.
 4. Analyse billiger machen (seltener rechnen), beim Beenden zuerst den Roboter anhalten.

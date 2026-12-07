@@ -92,4 +92,4 @@ Fällt E1 negativ aus (zu wenig Struktur): V1/V3/V5 werden eingestellt oder auf 
 2. **Session B:** Anleitung 05 lesen, E0–E4 und **E1**, Ergebnis melden (bestanden/nicht bestanden), erst dann weitermachen.
 3. **Session A:** Stufe 3 (R2–R5) nach Freigabe; Zahlen aus dem Messvertrag in `SimCamera` und `Params` einsetzen, sobald Session B sie liefert.
 
-**Analyse und Recherche 2026-12-07:** [07_analyse_und_recherche.md](07_analyse_und_recherche.md) (zuerst Abschnitt 0: Kamera sieht vermutlich über die Wände).
+**Analyse und Recherche 2026-12-07:** [07_analyse_und_recherche.md](07_analyse_und_recherche.md) (Kamera bleibt laut Projektinhaber unverändert).

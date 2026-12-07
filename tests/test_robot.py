@@ -1267,3 +1267,18 @@ class RetreatLadderTest(unittest.TestCase):
             result = robot.forward(set())
         self.assertTrue(any(what == "rueckzug" for what, _ in seen))
         self.assertIn(result.status, (MoveStatus.OK, MoveStatus.BLOCKED))
+
+
+class ShutdownOrderTest(unittest.TestCase):
+    def test_robot_stops_before_camera_closes(self):
+        """Beenden: zuerst den Roboter anhalten, dann auf die Aufzeichnung warten, erst dann die Kamera schließen (das kann dauern)."""
+        import main
+        order = []
+        program = main.RobotProgram.__new__(main.RobotProgram)
+        program.robot = mock.Mock(interrupt=lambda reason: order.append(f"interrupt:{reason}"))
+        program.camera = mock.Mock(close=lambda: order.append("camera"))
+        program.rec = mock.Mock(closed=mock.Mock(wait=lambda timeout: order.append("aufzeichnung") or True))
+        program.buttons = None
+        program._parts = {"motors": mock.Mock(close=lambda: order.append("motors"))}
+        program.shutdown()
+        self.assertEqual(order, ["interrupt:stop", "aufzeichnung", "camera", "motors"])

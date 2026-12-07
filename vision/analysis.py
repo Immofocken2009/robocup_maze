@@ -14,6 +14,7 @@ Liefert ein Dict mit allem, was die Webseite einzeichnet (Pixelkoordinaten im Bi
 Die Werte sind Kandidaten: Wände und Boden sind beide weiß, die Kanten hängen vom Licht ab.
 """
 import math
+from functools import lru_cache
 
 import numpy as np
 
@@ -31,6 +32,16 @@ def gray_of(rgb: np.ndarray) -> np.ndarray:
     return rgb[..., 0] * np.float32(0.299) + rgb[..., 1] * np.float32(0.587) + rgb[..., 2] * np.float32(0.114)
 
 
+@lru_cache(maxsize=4)
+def _shear_tables(ny: int, w: int, max_slant: float):
+    """Zu jeder Schräge die Verschiebung je Zeile und je Spalte die Zahl der Zeilen, die dabei im Bild bleiben (ändert sich nie)."""
+    slants = np.arange(-max_slant, max_slant + 1e-9, 0.03)
+    shifts = np.round(slants[:, None] * (np.arange(ny) - ny / 2)[None, :]).astype(int)
+    cols = np.arange(w)[None, None, :] + shifts[:, :, None]
+    inside = ((cols >= 0) & (cols < w)).sum(axis=1).clip(min=1)
+    return slants, shifts, inside
+
+
 def vertical_edges(gx: np.ndarray, gy: np.ndarray, focal_px: float, width: int) -> list[dict]:
     """Kanten, an denen entlang einer (auch schrägen) Geraden waagerechte Helligkeitssprünge liegen.
 
@@ -44,13 +55,15 @@ def vertical_edges(gx: np.ndarray, gy: np.ndarray, focal_px: float, width: int) 
     ny, w = mask.shape
     mid = ny / 2
     rows = np.arange(ny)
-    slants = np.arange(-config.CAM_EDGE_SLANT, config.CAM_EDGE_SLANT + 1e-9, 0.03)
+    slants, shifts, inside = _shear_tables(ny, w, config.CAM_EDGE_SLANT)
+    # Nur die Treffer zählen statt je Schräge das ganze Bild zu verschieben (gleiche Zahlen, ein Fünftel der Zeit)
+    yy, xx = np.nonzero(mask)
+    xm_all = xx[None, :] - shifts[:, yy]
+    flat = (xm_all + w * np.arange(len(slants))[:, None])[(xm_all >= 0) & (xm_all < w)]
+    counts = np.bincount(flat, minlength=len(slants) * w).reshape(len(slants), w)
     share = np.zeros((len(slants), w), np.float32)
-    for si, s in enumerate(slants):
-        cols = np.arange(w)[None, :] + np.round(s * (rows - mid)).astype(int)[:, None]
-        inside = (cols >= 0) & (cols < w)
-        hits = np.take_along_axis(mask, np.clip(cols, 0, w - 1), axis=1) & inside
-        share[si] = np.convolve(hits.sum(axis=0) / inside.sum(axis=0).clip(min=1), np.ones(3) / 3, mode="same")
+    for si in range(len(slants)):
+        share[si] = np.convolve(counts[si] / inside[si], np.ones(3) / 3, mode="same")
     found = []
     cand = np.argwhere(share >= config.CAM_EDGE_SHARE)
     for k in np.argsort(-share[cand[:, 0], cand[:, 1]], kind="stable"):

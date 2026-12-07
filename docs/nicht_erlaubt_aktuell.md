@@ -37,7 +37,7 @@ Nichts davon habe ich im Code geändert; die Vorschläge stehen jeweils dabei. E
 | C5 | **Kachelmaß 26–32 cm je Feld** (nicht mehr „28“) | 4.1.2 | **Behoben am 2026-12-01 (Messung am Start):** der Roboter misst Gang und Raster zwischen zwei Wänden und rechnet damit (28 cm vorher 0/4, jetzt 4/4 Läufe fertig in der Simulation). **Rest-Risiko:** bei Raster 26–27,6 cm passt der Drehkreis der Ecken (12,8 cm Radius) nicht in den Gang (26 cm: 2/4). Siehe [simulation_regelcheck.md](simulation_regelcheck.md) Abschnitt 4. Alle Regelwerke 2016–2026 verlangen 30 cm (die Felddateien von rescue.rcj.cloud enthalten kein Kachelmaß); für 2027 ist das nicht mehr garantiert |
 | C6 | **Aufgabenteilung**: wie viel der Roboter-Software die Schüler selbst gebaut haben | 1.5.3, 5.2.1, 5.4.2 | Der Entwurf muss „wesentlich die eigene Arbeit des Teams“ sein (5.2.1). Entscheidend ist, dass jedes Teammitglied **erklären kann, wie** es funktioniert. Zu A4 gehörig |
 
-**Zu C2 (2026-12-07): bestritten.** Rechnerisch reicht das Bild ab ca. 21 cm Abstand über eine 12,5-cm-Wand, siehe [07_analyse_und_recherche.md](../plaene/kamera_fahrverhalten/07_analyse_und_recherche.md) Abschnitt 0. Entscheidung des Projektinhabers offen.
+**Zu C2 (2026-12-07):** Die Kamera wird unverändert weiterverwendet, sie ist laut Projektinhaber zulässig. (Rechnerisch reicht das Bild ab ca. 21 cm über eine 12,5-cm-Wand, siehe [07_analyse_und_recherche.md](../plaene/kamera_fahrverhalten/07_analyse_und_recherche.md) Abschnitt 0.)
 
 ## D. Nicht verboten, aber ein Regelfehler wäre teuer
 

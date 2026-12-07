@@ -34,6 +34,7 @@ US_BLIND_RETRY_S = 0.5      # alle Ultraschallsensoren ohne Echo: so oft neu mes
 US_RETRY_S = 1.0            # GPIO für den Ultraschall nicht nutzbar (lgpio-Fehler): so oft die Pins neu einrichten
 BATTERY_LOW_V = 9.0         # darunter Warnung auf der Webseite
 BATTERY_READ_S = 1.0        # Akkuspannung so oft lesen
+SHUTDOWN_REC_WAIT_S = 3.0   # Beenden: so lange auf den Abschluss der Aufzeichnung warten (Motoren stehen dann schon; systemd beendet nach 5 s hart)
 
 # --- Aufzeichnungen verschlüsselt ins Repo (tools/media_crypt.py, Entscheidung Projektinhaber 2026-12-01) ---
 MEDIA_DIR = PROJECT_DIR / "media"                       # verschlüsselte Teile (im Repo, öffentlich, nur mit Schlüssel lesbar)
