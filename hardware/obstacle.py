@@ -36,9 +36,22 @@ def suspicious_front(front: float | None) -> bool:
     return low <= front <= high
 
 
+def _flat(readings: list[tuple[float, float | None]], ahead: float) -> bool:
+    """Liegen die Echos mehrerer benachbarter Winkel auf einer Ebene quer zur Fahrtrichtung, ist das eine Wand und keine Dose. Steht der
+    Roboter weiter von der Wand weg als in der Kachelmitte, liegt sie sonst im Bereich der nächsten Kachel (und ein Echo fehlt bei 30°)."""
+    points = [(a, (ahead + cm) * math.cos(math.radians(a))) for a, cm in readings if cm is not None]
+    for _, along in points:
+        angles = [a for a, other in points if abs(other - along) <= config.OBSTACLE_FLAT_CM]
+        if max(angles) - min(angles) >= config.OBSTACLE_FLAT_SPAN_DEG:
+            return True
+    return False
+
+
 def classify(readings: list[tuple[float, float | None]]) -> Sighting | None:
     """Aus (Winkel, Echo)-Paaren ein Hindernis bestimmen. None = nichts, was nicht auch eine Wand sein könnte."""
     ahead = sensor_ahead()
+    if _flat(readings, ahead):
+        return None
     half = (config.TILE_SIZE_CM - config.WALL_THICKNESS_CM) / 2        # Wandfläche der eigenen Kachel, von der Mitte aus
     margin = config.OBSTACLE_WALL_MARGIN_CM
     objects = []
@@ -70,16 +83,23 @@ def classify(readings: list[tuple[float, float | None]]) -> Sighting | None:
     return Sighting(lateral, along, r, bearing)
 
 
+def straighten(robot, yaw0: float | None):
+    """Mit Gyro wieder genau in die Richtung vor dem Drehen (jede Drehung zielt relativ, die Fehler summierten sich sonst)."""
+    if yaw0 is not None and robot.yaw is not None and abs(yaw0 - robot.yaw) > config.OBSTACLE_BACK_DEG:
+        robot._rotate(yaw0 - robot.yaw)
+
+
 def measure(robot) -> Sighting | None:
     """Ausmessen in der Kachelmitte; der Roboter schaut danach wieder wie vorher. Gedreht wird relativ in Schritten."""
     robot.set_action("misst Hindernis")
     readings: list[tuple[float, float | None]] = []
-    at = 0.0
+    at, yaw0 = 0.0, robot.yaw
     for angle in config.OBSTACLE_SCAN_DEG:
         robot._rotate(angle - at)
         at = angle
         readings.append((angle, robot.us.median_fast("front")))
     robot._rotate(-at)
+    straighten(robot, yaw0)
     seen = classify(readings)
     robot.trace("hindernis_messung", winkel=[a for a, _ in readings], echos=[c for _, c in readings],
                 gefunden=seen is not None, **({} if seen is None else
@@ -90,6 +110,7 @@ def measure(robot) -> Sighting | None:
 def look_at(robot, seen: Sighting):
     """Kurz zum Hindernis drehen und stehen: so hat die Aufzeichnung ein ruhiges Kamerabild davon."""
     turn = max(-config.OBSTACLE_LOOK_MAX_DEG, min(config.OBSTACLE_LOOK_MAX_DEG, seen.bearing))
+    yaw0 = robot.yaw
     robot.set_action("sieht sich das Hindernis an", f"{abs(turn):.0f}° {'rechts' if turn > 0 else 'links'}")
     robot._rotate(turn)
     robot.trace("hindernis", seitlich=seen.lateral, voraus=seen.along, richtung=seen.bearing, radius=seen.r)
@@ -98,3 +119,4 @@ def look_at(robot, seen: Sighting):
         robot._check()
         robot.clock.sleep(0.05)
     robot._rotate(-turn)
+    straighten(robot, yaw0)

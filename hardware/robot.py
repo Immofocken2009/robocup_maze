@@ -483,8 +483,10 @@ class RealRobot(RobotInterface):
                 self.drive_cm(-(back - first))
             else:
                 self.drive_cm(-back)
-        off = self._off_heading()
-        if abs(off) > config.OBSTACLE_REALIGN_DEG:
+        for _ in range(2):                      # Drehen auf losem Grund trifft nicht immer: einmal nachdrehen
+            off = self._off_heading()
+            if abs(off) <= config.OBSTACLE_REALIGN_DEG:
+                break
             self.trace("gerade_nach_anstoss", fehler=off)
             self._rotate(off)
         return abs(self._off_heading()) <= config.OBSTACLE_REALIGN_DEG

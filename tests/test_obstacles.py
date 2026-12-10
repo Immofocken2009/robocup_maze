@@ -1,4 +1,5 @@
 """Hindernisse (Dosen): Erkennen, Eintragen, Wegplanung, Anzeige und der echte Fahrcode in der Simulation."""
+import math
 import random
 import unittest
 from unittest import mock
@@ -44,6 +45,22 @@ class ClassifyTest(unittest.TestCase):
         self.assertFalse(obstacle.suspicious_front(config.FRONT_CENTER_CM + config.TILE_SIZE_CM))
         self.assertTrue(obstacle.suspicious_front(config.FRONT_CENTER_CM + config.TILE_SIZE_CM / 2))
         self.assertFalse(obstacle.suspicious_front(None))
+
+    def flat_wall(self, plane, silent=()):
+        """Echos einer Wand quer vor dem Roboter, `plane` cm von der Robotermitte (der Sensor sitzt weiter vorn; schräg ist der Weg länger)."""
+        ahead = obstacle.sensor_ahead()
+        return [(a, None if a in silent else plane / math.cos(math.radians(a)) - ahead) for a in ANGLES]
+
+    def test_wall_seen_from_too_far_away_is_not_an_obstacle(self):
+        # Roboter steht 8 bis 14 cm zu weit von der Wand: sie liegt dort, wo sonst die nächste Kachel beginnt
+        for plane in (22, 25, 28):
+            for silent in ((), (-30.0, 30.0)):
+                with self.subTest(plane=plane, silent=silent):
+                    self.assertIsNone(obstacle.classify(self.flat_wall(plane, silent)))
+
+    def test_can_is_not_taken_for_a_wall(self):
+        seen = obstacle.classify(readings(w0=18.0, l15=18.6, r15=None, l30=None, r30=None))
+        self.assertIsNotNone(seen)      # nur zwei Winkel auf einer Ebene: zu schmal für eine Wand
 
     def test_off_grid(self):
         self.assertAlmostEqual(off_grid(config.FRONT_CENTER_CM + 2 * config.TILE_SIZE_CM), 0.0)
