@@ -74,18 +74,21 @@ Ablauf von main.py, Dienste, Lüfter, Aufzeichnung und Nachrechnen, WLAN, Akku, 
     `802-11-wireless.powersave` = `NET_WIFI_POWERSAVE` (2 = aus), damit die Live-Seite über WLAN nicht verzögert.
     Gilt nur für diese Verbindungen: das netplan-Profil „Immoh“ und die Schnittstelle selbst bleiben im Standard.
   - **Eigene Verbindungen:** heißen `robocup-<Netzname>` (`NET_WIFI_PREFIX`), laufen mit Autoverbinden und systemweit
-    gespeichertem Passwort (`psk-flags 0`, geht auch ohne angemeldeten Benutzer). Nur diese kann die Seite löschen,
-    und nur wenn sie gerade nicht verbunden sind (serverseitig geprüft, nicht nur im Browser). Schlägt das Verbinden
+    gespeichertem Passwort (`psk-flags 0`, geht auch ohne angemeldeten Benutzer). Schlägt das Verbinden
     fehl (z.B. falsches Passwort), wird die neu angelegte Verbindung wieder gelöscht. Gibt es für den Namen schon eine
-    Verbindung, wird sie gestartet statt eine doppelte anzulegen. Verbindungen von netplan (z.B. „Immoh“) werden nur
-    angezeigt und gestartet: netplan baut sie beim Neustart aus `/etc/netplan` neu.
+    Verbindung, wird sie gestartet statt eine doppelte anzulegen.
+  - **Entfernen und neu eintragen (2026-12-15, Wunsch Projektinhaber):** Jede gespeicherte Verbindung hat „Löschen“ und
+    „Passwort neu“ (setzt Passwort und Art WPA2/WPA3 neu, auch bei netplan-Profilen wie „Immoh“). Eine gerade verbundene
+    Verbindung wird erst getrennt, aber nur wenn das LAN verbunden ist (serverseitig geprüft, sonst bricht die Verbindung
+    zum Pi ab). Profile von netplan baut das System beim Neustart aus `/etc/netplan` neu: nach dem Löschen kommen sie
+    mit dem alten Passwort zurück (die Seite sagt das); dauerhaft entfernen geht nur in `/etc/netplan` (root).
   - **Rechte:** Der Dienst läuft ohne angemeldete Sitzung, die Systemregel von NetworkManager (polkit) erlaubt Änderungen
     aber nur lokal angemeldeten Sitzungen. Darum `robocup-network.rules` (nur `settings.modify.system`, `network-control`,
     `wifi.scan`, nur für `immo`). Einmal einrichten, siehe Befehle. Ohne die Regel zeigt der Reiter einen Hinweis mit dem
     Befehl (`can_change` aus `nmcli general permissions`).
   - **Kein Schutz** (Entscheidung Projektinhaber, wie der Rest der Seite): jeder im selben Netz kann Netze hinzufügen oder
     löschen, das Passwort geht unverschlüsselt (http) durchs lokale Netz. Im fremden Netz (Wettkampf) bewusst bedenken.
-  - Tests: `tests/test_run_log.py` (`NetworkTest`, mit nachgebautem nmcli, nie das echte Netzwerk).
+  - Tests: `tests/test_run_log.py` (`NetworkTest` in `tests/test_network.py`, mit nachgebautem nmcli, nie das echte Netzwerk).
 - **Akku und Verbrauch:** Der BrickPi3 misst nur Spannungen, keinen Strom. Die Webseite zeigt die
   **Akkuspannung in V** (oben in der Leiste, Warnung unter `config.BATTERY_LOW_V`) und statt des Stroms
   die **Motorleistung in % pro Kette** (vom BrickPi3, kein echter Stromwert). Ein Strommodul

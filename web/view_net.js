@@ -25,6 +25,7 @@ const net = {
   status: null,           // Zustand vom Pi (LAN, WLAN, gespeicherte Netze)
   nets: null,             // Ergebnis der letzten Suche
   open: null,             // Netz, bei dem gerade das Passwortfeld offen ist
+  openSaved: null,        // gespeicherte Verbindung (uuid), bei der das Passwortfeld offen ist
   busy: false,
   timer: null,
   messageFrom: "",        // welche Aktion die angezeigte Meldung ausgelöst hat
@@ -73,7 +74,7 @@ const net = {
       // Nur neu zeichnen, wenn sich etwas geändert hat; die Netzliste bleibt unberührt (ein getipptes Passwort bleibt stehen)
       const changed = JSON.stringify(next) !== JSON.stringify(this.status);
       this.status = next;
-      if (changed) this.renderStatus();
+      if (changed && !this.openSaved) this.renderStatus();     // offenes Passwortfeld nicht wegzeichnen
     } catch (e) {
       this.message(e.message, "refresh");
     }
@@ -104,6 +105,7 @@ const net = {
     try {
       this.status = await netApi("/api/network/connect", body);
       this.open = null;
+      this.openSaved = null;
     } catch (e) {
       this.message(e.message, "connect");
     } finally {
@@ -115,11 +117,13 @@ const net = {
   },
 
   async forget(entry) {
-    if (this.busy || !confirm(`„${entry.ssid}“ löschen?`)) return;
+    const note = entry.managed ? "" : "\n(Systemverbindung: nach einem Neustart legt netplan sie wieder an.)";
+    if (this.busy || !confirm(`„${entry.ssid}“ löschen?${note}`)) return;
     this.setBusy(true, "Lösche …");
     this.message("");
     try {
       this.status = await netApi("/api/network/forget", { uuid: entry.uuid });
+      if (!entry.managed) this.message(`„${entry.ssid}“ gelöscht. Nach einem Neustart kommt es aus der Systemkonfiguration (netplan) zurück.`, "forget-note");
     } catch (e) {
       this.message(e.message, "forget");
     } finally {
@@ -152,8 +156,17 @@ const net = {
       const meta = entry.active ? "verbunden" : entry.managed ? "" : "System (netplan)";
       const buttons = [];
       if (!entry.active) buttons.push(this.button("Verbinden", () => this.connect({ ssid: entry.ssid })));
-      if (entry.managed && !entry.active) buttons.push(this.button("Löschen", () => this.forget(entry)));
-      return this.row(entry.ssid, meta, null, buttons, entry.active);
+      buttons.push(this.button("Passwort neu", () => {
+        this.openSaved = this.openSaved === entry.uuid ? null : entry.uuid;
+        this.renderStatus();
+      }));
+      buttons.push(this.button("Löschen", () => this.forget(entry)));
+      const li = this.row(entry.ssid, meta, null, buttons, entry.active);
+      if (this.openSaved === entry.uuid) {
+        const known = (this.nets || []).find((n) => n.ssid === entry.ssid);
+        li.append(this.passwordForm({ ssid: entry.ssid, security: known && known.security !== "open" ? known.security : "psk" }));
+      }
+      return li;
     }));
   },
 
@@ -236,7 +249,9 @@ const net = {
     go.type = "submit";
     go.className = "primary";
     go.textContent = "Verbinden";
-    form.append(input, showLabel, go, this.button("Abbrechen", () => { this.open = null; this.renderNets(); }));
+    form.append(input, showLabel, go, this.button("Abbrechen", () => {
+      this.open = null; this.openSaved = null; this.renderNets(); this.renderStatus();
+    }));
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       const password = input.value;

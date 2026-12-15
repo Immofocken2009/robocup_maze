@@ -58,6 +58,10 @@ class FakeNm:
         if args[:2] == ["connection", "delete"]:
             del self.profiles[args[args.index("uuid") + 1]]
             return 0, "deleted\n", ""
+        if args[:2] == ["connection", "down"]:
+            uuid = args[args.index("uuid") + 1]
+            self.profiles[uuid] = (self.profiles[uuid][0], self.profiles[uuid][1], "")
+            return 0, "deactivated\n", ""
         if args[:2] == ["connection", "modify"]:
             return 0, "", ""
         raise AssertionError(f"unerwarteter Aufruf: {command}")
@@ -137,21 +141,39 @@ class NetworkTest(unittest.IsolatedAsyncioTestCase):
             await self.net.connect("Firma", "geheim1234", security="enterprise")
         self.assertEqual(self.nm.commands("add"), [])
 
-    async def test_forget_only_what_the_page_created(self):
+    async def test_forget_any_saved_network(self):
         await self.net.connect("Gast", "geheim1234", security="psk")
         mine = next(u for u, (n, _, _) in self.nm.profiles.items() if n.startswith(config.NET_WIFI_PREFIX))
-        with self.assertRaises(NetworkError) as ctx:        # gerade verbunden
-            await self.net.forget(mine)
-        self.assertIn("verbunden", str(ctx.exception))
-        self.nm.profiles[mine] = (self.nm.profiles[mine][0], "Gast", "")
-        await self.net.forget(mine)
+        await self.net.forget(mine)                          # gerade verbunden, LAN da: erst trennen, dann löschen
         self.assertNotIn(mine, self.nm.profiles)
-        with self.assertRaises(NetworkError) as ctx:        # netplan-Profil
+        self.assertEqual(len(self.nm.commands("down")), 1)
+        await self.net.forget("aebdb66f-503b-318b-aaca-428849272844")      # netplan-Profil geht auch
+        self.assertNotIn("aebdb66f-503b-318b-aaca-428849272844", self.nm.profiles)
+        with self.assertRaises(NetworkError) as ctx:
             await self.net.forget("aebdb66f-503b-318b-aaca-428849272844")
-        self.assertIn("netplan", str(ctx.exception))
+        self.assertEqual(ctx.exception.status, 404)
         with self.assertRaises(NetworkError):
             await self.net.forget("../etc")
-        self.assertEqual(len(self.nm.commands("delete")), 1)
+
+    async def test_forget_active_without_lan_is_refused(self):
+        self.nm.profiles["aebdb66f-503b-318b-aaca-428849272844"] = ("netplan-wlan0-Immoh", "Immoh", "wlan0")
+        real = self.nm.__call__
+
+        async def no_lan(*command, timeout=15):
+            code, out, err = await real(*command, timeout=timeout)
+            return code, out.replace("eth0:ethernet:connected", "eth0:ethernet:unavailable"), err
+        self.net.run = no_lan
+        with self.assertRaises(NetworkError) as ctx:
+            await self.net.forget("aebdb66f-503b-318b-aaca-428849272844")
+        self.assertIn("LAN", str(ctx.exception))
+        self.assertEqual(self.nm.commands("delete"), [])
+
+    async def test_new_password_for_system_profile(self):
+        await self.net.connect("Immoh", "neuespasswort", security="psk")
+        modify = self.nm.commands("modify")
+        self.assertEqual(len(modify), 1)
+        self.assertIn("wpa-psk", modify[0])
+        self.assertEqual(self.nm.commands("add"), [])
 
     async def test_permission_denied_explains_setup(self):
         async def denied(*command, timeout=15):
@@ -184,8 +206,10 @@ class NetworkTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Netzname", (await reply.json())["error"])
             reply = await client.post("/api/network/connect", data="kein json")
             self.assertEqual(reply.status, 400)
-            reply = await client.post("/api/network/forget", json={"uuid": "aebdb66f-503b-318b-aaca-428849272844"})
+            reply = await client.post("/api/network/forget", json={"uuid": "../etc"})
             self.assertEqual(reply.status, 400)
+            reply = await client.post("/api/network/forget", json={"uuid": "aebdb66f-503b-318b-aaca-428849272844"})
+            self.assertEqual(reply.status, 200)
             reply = await client.get("/api/network/scan")
             self.assertEqual(reply.status, 200)
             self.assertEqual(self.nm.commands("add"), [])

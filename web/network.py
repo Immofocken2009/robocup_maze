@@ -290,9 +290,11 @@ class Network:
                 uuid = await self.add_profile(wifi["name"], ssid, kind, password, hidden)
             else:
                 uuid = existing["uuid"]
-                if password and existing["managed"]:
-                    check_password(password, kind if kind != "open" else "psk")
-                    await self.nmcli("connection", "modify", "uuid", uuid, "wifi-sec.psk", password,
+                if password:        # neues Passwort für ein gespeichertes Netz (auch netplan-Profile, ohne sie umzubenennen)
+                    secured = kind if kind != "open" else "psk"
+                    check_password(password, secured)
+                    await self.nmcli("connection", "modify", "uuid", uuid, "wifi-sec.key-mgmt",
+                                     "wpa-psk" if secured == "psk" else "sae", "wifi-sec.psk", password,
                                      "wifi-sec.psk-flags", "0", secret=password)
             try:
                 await self.nmcli("-w", str(config.NET_CONNECT_S), "connection", "up", "uuid", uuid, "ifname",
@@ -307,17 +309,19 @@ class Network:
         return await self.status()
 
     async def forget(self, uuid) -> dict:
-        """Eine von der Seite angelegte, gerade nicht aktive WLAN-Verbindung löschen."""
+        """Eine gespeicherte WLAN-Verbindung löschen. Auch die gerade verbundene, aber nur wenn das LAN verbunden ist
+        (sonst bricht die Seite ab). Profile von netplan baut das System beim Neustart aus /etc/netplan neu."""
         if not isinstance(uuid, str) or not UUID.match(uuid):
             raise NetworkError("Ungültige Verbindung")
         async with self.lock:
             entry = next((s for s in await self.saved() if s["uuid"] == uuid), None)
             if entry is None:
                 raise NetworkError("Verbindung nicht gefunden", 404)
-            if not entry["managed"]:
-                raise NetworkError("Systemverbindung (netplan): lässt sich nur in der Systemkonfiguration ändern")
             if entry["active"]:
-                raise NetworkError("Gerade verbunden: erst mit einem anderen Netz verbinden oder das Kabel einstecken")
+                lan = (await self.devices()).get("ethernet")
+                if not (lan and lan["connected"]):
+                    raise NetworkError("Gerade verbunden und kein LAN da: erst das Kabel einstecken, sonst bricht die Verbindung zum Pi ab")
+                await self.nmcli("connection", "down", "uuid", uuid)
             await self.nmcli("connection", "delete", "uuid", uuid)
         return await self.status()
 
