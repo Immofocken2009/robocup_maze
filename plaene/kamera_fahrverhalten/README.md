@@ -82,6 +82,8 @@ Session mit Kamerazugriff ausprobiert werden sollen. Die Pläne und Anleitungen 
 
 **Beim Projektinhaber:** D1–D4 und D6 offen; Freigabe von Stufe 3 und von `CAM_ASSIST` > 0 am echten Roboter (erst nach E1/E7).
 
+**Nachtrag 2026-12-15 (Lauf 14:50, Festfahren an einer unsichtbaren Kante):** `kante_voraus.py` (Prototyp, Bericht `ergebnisse/2026-12-15_kante_voraus.md`): `vedge_ratio` trennt in der kleinen Stichprobe (2 Hindernisse, 1 Lauf), noch **nicht im Fahrcode**; Empfehlung Stufe 1 (nur Trace) und mehr Messungen (dünne Wandenden, schnellerer Bildtakt beim Fahren). Gebaut ist stattdessen der Seitenversatz ohne Kamera (`docs/projekt/fahrcode.md`).
+
 ## Rückfallplan
 
 Fällt E1 negativ aus (zu wenig Struktur): V1/V3/V5 werden eingestellt oder auf Einzelfälle begrenzt. Bleiben: V2, V6, **Beschleunigungssensor als Bewegungssinn** (A1), Prüfer/Reaktionen/Simulation (sensorunabhängig) und die Hardware-Entscheidungsvorlage (H1/H3/H5). Der Plan ist damit auch im schlechtesten Fall nicht verloren.

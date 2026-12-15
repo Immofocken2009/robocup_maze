@@ -489,6 +489,39 @@ class ColorClassifyTest(unittest.TestCase):
             self.assertIsNone(warning)
             self.assertIn(STATS_KEY, cal)
 
+    def test_single_colors_one_by_one_without_calibration(self):
+        class FakeSensor:
+            integration_s = 0.0
+            calibration = None
+            fault = ""
+
+            def __init__(self):
+                self.n = 0
+
+            def read_raw(self):
+                self.n += 1
+                return (100 + self.n % 3, 100, 100, 800)
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "colors.json"
+            with mock.patch.object(config, "COLOR_CALIBRATION_FILE", path), \
+                    mock.patch.object(config, "COLOR_CAL_SAMPLES", 6), \
+                    mock.patch.object(calibrate_color, "ColorSensor", return_value=FakeSensor()), \
+                    mock.patch.object(calibrate_color, "live"), \
+                    mock.patch.object(calibrate_color.time, "sleep"), \
+                    mock.patch("builtins.input", return_value=""), \
+                    redirect_stdout(io.StringIO()) as out:
+                calibrate_color.run(["black"])                    # ohne Weiß und ohne Datei: Hinweis, nichts geschrieben
+                self.assertFalse(path.exists())
+                self.assertIn("erst Weiß", out.getvalue())
+                calibrate_color.run(["white"])                    # Weiß zuerst, danach jede Farbe einzeln
+                calibrate_color.run(["black"])
+                calibrate_color.run(["red"])
+                self.assertEqual(set(json.loads(path.read_text())["colors"]), {"white", "black", "red"})
+
     def test_merge_rescales_brightness_when_white_changes(self):
         colors, stats = calibrate_color.merge(
             RAW_COLORS, color_stats(), {"white": [(900, 850, 700, 1250)] * 3})    # Weiß halb so hell wie vorher

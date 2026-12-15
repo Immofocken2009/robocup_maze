@@ -5,6 +5,7 @@ Starten (im Projektordner):
     python3 -m tools.calibrate_color                # alle Farben
     python3 -m tools.calibrate_color silber         # nur diese neu (weiß, schwarz, blau, silber, rot), die anderen bleiben
     python3 call.py --rgb [farbe ...]               # dasselbe über call.py
+Ohne gespeicherte Kalibrierung zuerst Weiß (Bezug der Helligkeit): python3 call.py --rgb weiß, danach jede Farbe einzeln.
 Den Roboter nacheinander mit dem Farbsensor auf Weiß, Schwarz, Blau, Silber und Rot stellen,
 jeweils Enter drücken. Je Farbe config.COLOR_CAL_SAMPLES Messungen: gespeichert werden das Rohmittel ("colors")
 und Mittel und Streuung der Merkmale ("stats") in data/colors.json (config.COLOR_CALIBRATION_FILE).
@@ -151,11 +152,15 @@ def run(names: list[str] | None = None, test_only: bool = False):
     old, old_stats = {}, {}
     if names and not test_only:
         old = saved_colors(path)
-        if old is None:
-            print("Noch keine passende Kalibrierung (fehlt oder mit anderen Einstellungen gemessen), "
-                  "bitte alle Farben einmessen: python3 call.py --rgb")
-            return
-        old_stats = saved_stats(path)
+        if old is None:         # fehlt oder mit anderen COLOR_*-Einstellungen gemessen: bei Null anfangen, Farbe für Farbe
+            if "white" not in names:
+                print("Noch keine passende Kalibrierung (fehlt oder mit anderen Einstellungen gemessen). Weiß ist der Bezug "
+                      "für die Helligkeit: erst Weiß einmessen (python3 call.py --rgb weiß), danach geht jede Farbe einzeln.")
+                return
+            print("Noch keine passende Kalibrierung: sie beginnt jetzt mit den genannten Farben, die übrigen folgen einzeln.")
+            old = {}
+        else:
+            old_stats = saved_stats(path)
     sensor = ColorSensor()
     try:
         if not test_only:

@@ -50,7 +50,7 @@
      Python-Modul in `web/`; Tests je Modul eine Datei, gemeinsame Nachbauten in `tests/fakes.py`. Wer eine Funktion in ein anderes
      Modul verschiebt, lässt den Namen am alten Ort importierbar (Re-Export mit `# noqa: F401`), damit andere Agenten nichts anpassen müssen.
    - **Jeder Agent prüft selbst:** `python3 -m pyflakes <seine Dateien>` und die Tests seines Moduls (`python3 -m unittest tests.test_xyz`);
-     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 573 Tests, ca. 30 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 110 s) und bei
+     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 574 Tests, ca. 30 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 110 s) und bei
      Änderungen an `web/` den Browser-Test (siehe Befehle). Die Tests laufen auch ohne Pi: `brickpi3`, `lgpio`, `smbus2` werden
      optional importiert (fehlen sie, schlägt erst das Anlegen der Hardware-Objekte fehl, auf dem Pi ändert sich nichts).
    - **Nachrechnen bleibt 1:1:** Reihenfolge und Inhalt der Hardware-Aufrufe (`clock`, `motors`, `us`, `color`) und der `trace`-Aufrufe
@@ -247,8 +247,9 @@ Weitere Dokumente: [docs/README.md](docs/README.md) (Regelwerk-Analyse, perfekte
   oder einzeln über `python3 call.py --ultrasonicL` / `--ultrasonicR` / `--ultrasonicV` (links/rechts/vorne, auch mehrere).
   **Ohne sudo starten**, sonst gehören `data/` und die Datei root und spätere Läufe können nicht speichern.
 - Farbsensor kalibrieren: `python3 -m tools.calibrate_color` (nur Live-Anzeige: `--test`) → `data/colors.json`,
-  oder `python3 call.py --rgb` (alle fünf Farben), `python3 call.py --rgb silber rot` (nur diese neu, die anderen bleiben;
-  geht nur, wenn die gespeicherte Kalibrierung mit den jetzigen `COLOR_*`-Einstellungen gemessen wurde).
+  oder `python3 call.py --rgb` (alle fünf Farben), `python3 call.py --rgb silber rot` (nur diese neu, die anderen bleiben).
+  Ohne passende gespeicherte Kalibrierung (fehlt oder mit anderen `COLOR_*`-Einstellungen gemessen) erst `python3 call.py --rgb weiß`
+  (Bezug der Helligkeit), danach jede Farbe einzeln.
   `call.py` bricht ab, solange `robocup-robot` läuft (benutzt dieselben Sensoren).
 - Motoren einmessen (Roboter fährt!): `python3 -m tools.test_motors richtung|strecke|drehen`
   → Werte für `MOTOR_DIRECTION`, `MOTOR_DEG_PER_CM`, `MOTOR_DEG_PER_90` in `config/roboter.py`
