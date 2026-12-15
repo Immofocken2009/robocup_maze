@@ -36,10 +36,17 @@ Karte und Grenzkacheln (Frontier) statt Wandfolgen.
   - Zeitlimit: Heimweg-Zeit laufend schätzen, bei knapper Restzeit zum Start (Exit-Bonus)
   - Position: Kacheln per Encoder zählen, an Wänden korrigieren (Abstand vorne, mittig zwischen Seitenwänden)
 - **Lack of Progress:** Der Roboter behält die **ganze Karte** (kein Zurückspringen auf den Checkpoint-Stand).
-- **Modus „abgebrochen: …“ statt „fertig“** (2026-11-11): Endet die Erkundung, ohne dass der Start erreicht wurde, oder weil keine Grenzkachel
-  erreichbar ist, setzt der Explorer `mode` = „abgebrochen: Start nicht erreicht (Grund)“ bzw. „abgebrochen: keine Grenzkachel erreichbar (n Ziele)“;
-  Grund in `explorer.stop_reason` („Zeit knapp“ zählt nicht als Abbruch). Sonst wie bisher „fertig“. Der Text läuft über das normale Feld `mode`
+- **Modus „abgebrochen: …“ statt „fertig“** (2026-11-11, geändert 2026-12-15): Nur wenn der Start am Ende **nicht erreicht** wurde, setzt der Explorer
+  `mode` = „abgebrochen: Start nicht erreicht“. Grund in `explorer.stop_reason` („Zeit knapp“ zählt nicht als Abbruch). Sonst „fertig“. Der Text läuft über das normale Feld `mode`
   (Webseite, Aufzeichnung), nichts fragt auf „fertig“ ab.
+- **Kein Abbruch bei unerreichbarer Grenzkachel** (2026-12-15, Wunsch Projektinhaber nach Lauf 2026-12-15 14:50, Abbruch nach 181 s von 480 s): Führt auch nach `_relax_map` kein Weg
+  zu den Grenzkacheln, werden diese Ziele **übersprungen** (`explorer.skipped`, Trace `ziele_übersprungen`, nicht mehr in `_targets`), die Erkundung geht mit dem Rest weiter
+  und endet mit „Alles erkundet“ und dem Heimweg. Vorher hieß das „abgebrochen: keine Grenzkachel erreichbar“. Ursache im Lauf: der Roboter hing an einem Wandende (Ecke), der Ultraschall
+  vorne sah dort 9 cm bzw. 60 cm Echo, die Karte bekam eine **Wand, die es nicht gibt** (auf einer Kante, über die er gefahren war) und sperrte damit auch den Heimweg.
+- **Gemessene Wand auf befahrener Kante wird freigegeben** (`Explorer._relax_measured`, `RELAX_MEASURED_MAX` = 3 je Kante, Trace `wand_freigegeben`): Gibt es keinen Weg mehr (zu Zielen oder zum Start), gelten
+  auch **gemessene** Wände auf Kanten in `explorer.traversed` als Messfehler und werden wieder als offen angenommen (Kachelpaar in `resense`); ist die Wand echt, meldet die nächste Fahrt „blockiert“.
+  Die alte Freigabe für „Blockiert“-Wände (einmal je Kante) bleibt davor. Tests `AbortModeTest` und `PositionCheckTest.test_relax_map_*`. Alte Aufzeichnungen, die so endeten,
+  rechnen sich am Ende nicht mehr 1:1 nach (das Verhalten ist dort absichtlich anders).
 - **Bodentyp besuchter Kacheln wird nicht überschrieben** (2026-11-11): `MazeMap.mark_detected` ändert besuchte Kacheln und Kacheln mit anderem
   bekanntem Typ nicht mehr (gibt False zurück). Der Explorer loggt „Widerspruch: ...“ und zählt `explorer.contradictions` (auch bei „Unerwartete Wand“
   an einer als offen bekannten Kante). **Folge seit 2026-11-11:** beide Nachbarkacheln des Widerspruchs kommen in `explorer.resense`

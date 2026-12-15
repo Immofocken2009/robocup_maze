@@ -41,6 +41,8 @@ class Explorer:
         self.traversed: set[tuple[Pos, Pos]] = set()        # Kanten, über die er gefahren ist (waren sicher offen)
         self.block_walls: list[tuple[Pos, Dir]] = []        # durch „Blockiert“ als Wand eingetragene Kanten (für die Freigabe, wenn kein Weg bleibt)
         self.relaxed: set[tuple[Pos, Pos]] = set()          # schon einmal wieder freigegebene Kanten (je Kante nur einmal)
+        self.relaxed_measured: dict[tuple[Pos, Pos], int] = {}   # wie oft eine gemessene Wand auf einer befahrenen Kante freigegeben wurde
+        self.skipped: set[Pos] = set()  # Grenzkacheln, zu denen auch nach allem Freigeben kein Weg führt (nicht mehr angestrebt)
         self.relocations = 0            # wie oft die Position über das Wandmuster korrigiert wurde
         # Ausgefallene Ultraschallsensoren: `ignored` = widersprechen der Karte (US_MAP_MISSES mal „offen“ an einer sicheren Wand, während die
         # anderen passen), ihre Messung zählt nicht; `down` = Seiten, die in der letzten Messung unbekannt waren (Roboter meldet den Sensor als
@@ -107,9 +109,11 @@ class Explorer:
             if actions is None:
                 if self._relax_map():
                     continue
-                self._log("Keine Grenzkachel erreichbar")
-                self.stop_reason = f"keine Grenzkachel erreichbar ({len(targets)} Ziele)"
-                break
+                # Kein Abbruch: diese Ziele überspringen und mit dem Rest weitermachen; zuletzt kommt der Heimweg (`_return_home`)
+                self.skipped |= targets
+                self.trace("ziele_übersprungen", position=self.pos, ziele=sorted(targets))
+                self._log(f"Keine Grenzkachel erreichbar, {len(targets)} Ziel(e) übersprungen: {sorted(targets)}")
+                continue
             if not self._enough_time_for(actions):
                 actions = self._alternative(targets)    # ein anderes Ziel, das noch hineinpasst (z.B. näher am Start)
                 if actions is None:
@@ -154,7 +158,7 @@ class Explorer:
 
     def _targets(self) -> set[Pos]:
         """Grenzkacheln, die gerade angefahren werden dürfen."""
-        frontier = self.maze.frontier()
+        frontier = self.maze.frontier() - self.skipped
         if not self.enter_red:
             frontier = {p for p in frontier if self.maze.kind(p) is not TileType.RED}
         return frontier
@@ -393,7 +397,29 @@ class Explorer:
                 self.resense.update(edge)
                 self._log(f"Kein Weg: Wand bei {pos} nach {d.name} wieder als offen angenommen (er ist dort gefahren)")
                 freed = True
-        return freed or self._retry_turns()
+        return freed or self._relax_measured() or self._retry_turns()
+
+    def _relax_measured(self) -> bool:
+        """Noch immer kein Weg: auch gemessene Wände auf Kanten, über die er gefahren ist, wieder als offen annehmen. Darüber ist er gefahren,
+        die Wand ist also fast sicher ein Messfehler oder die Position war verschoben (Lauf 2026-12-15: nach dem Festfahren sperrte eine solche
+        Wand den einzigen Heimweg und der Lauf endete nach 181 s von 480 s). Je Kante höchstens RELAX_MEASURED_MAX-mal, die Kacheln werden neu
+        gemessen; ist die Wand echt, meldet die Fahrt „blockiert“. True = etwas freigegeben (neu planen)."""
+        freed = False
+        for edge in sorted(self.traversed):
+            a, b = edge
+            way = next((d for d in Dir if step(a, d) == b), None)
+            if (way is None or self.maze.wall(a, way) is not True
+                    or self.relaxed_measured.get(edge, 0) >= config.RELAX_MEASURED_MAX):
+                continue
+            self.relaxed_measured[edge] = self.relaxed_measured.get(edge, 0) + 1
+            self.maze.set_wall(a, way, False)
+            self.maze.clear_blocked(a, way)
+            self.resense.update(edge)
+            self.trace("wand_freigegeben", kante=[list(a), list(b)], nummer=self.relaxed_measured[edge])
+            self._log(f"Kein Weg: gemessene Wand bei {a} nach {way.name} wieder als offen angenommen (er ist dort gefahren, "
+                      f"{self.relaxed_measured[edge]}/{config.RELAX_MEASURED_MAX})")
+            freed = True
+        return freed
 
     def _read_walls(self) -> dict[str, bool | None]:
         """Wände messen. None = unbekannt: der Roboter meldet den Sensor als ausgefallen (lange kein Echo) oder der Sensor widerspricht

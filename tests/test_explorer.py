@@ -382,7 +382,12 @@ class PositionCheckTest(unittest.TestCase):
         explorer.traversed.add(explorer.maze.edge((0, 1), Dir.N))
         self.assertTrue(explorer._relax_map())
         self.assertIs(explorer.maze.wall((0, 1), Dir.N), False)
-        explorer.maze.set_wall((0, 1), Dir.N, True)                 # wieder Wand gemessen: nicht noch einmal freigeben
+        # wieder Wand gemessen: die „Blockiert“-Freigabe gibt es nur einmal, danach nur noch die Freigabe gemessener Wände (je Kante begrenzt)
+        for _ in range(config.RELAX_MEASURED_MAX):
+            explorer.maze.set_wall((0, 1), Dir.N, True)
+            self.assertTrue(explorer._relax_map())
+            self.assertIs(explorer.maze.wall((0, 1), Dir.N), False)
+        explorer.maze.set_wall((0, 1), Dir.N, True)
         self.assertFalse(explorer._relax_map())
         self.assertIs(explorer.maze.wall((0, 1), Dir.N), True)
 
@@ -792,7 +797,7 @@ class AbortModeTest(unittest.TestCase):
         self.assertEqual(explorer.mode, "fertig")
         self.assertIsNone(explorer.stop_reason)
 
-    def test_start_not_reachable_is_abgebrochen(self):
+    def way_home_blocked_robot(self, every_time: bool):
         class BlockedWay(SimRobot):
             explorer = None
             calls = 0
@@ -802,14 +807,38 @@ class AbortModeTest(unittest.TestCase):
                 self.calls += 1
                 if self.calls == 2:     # Karte widerspricht jetzt: Rückweg zum Start gesperrt
                     self.explorer.maze.set_wall((0, 0), Dir.N, True)
+                    if every_time:      # und die Wand bleibt, egal wie oft sie freigegeben wird
+                        edge, set_wall = self.explorer.maze.edge((0, 0), Dir.N), self.explorer.maze.set_wall
+                        self.explorer.maze.set_wall = lambda pos, d, present: set_wall(
+                            pos, d, True if self.explorer.maze.edge(pos, d) == edge else present)
                 return result
 
         robot = BlockedWay(self.corridor(), time_limit_s=NO_LIMIT)
         explorer = Explorer(robot, time_limit_s=NO_LIMIT)
         robot.explorer = explorer
+        return explorer
+
+    def test_wall_on_a_driven_edge_is_released_and_the_way_home_found(self):
+        explorer = self.way_home_blocked_robot(every_time=False)
+        explorer.run()
+        self.assertEqual(explorer.mode, "fertig")
+        self.assertTrue(any("gemessene Wand" in e for e in explorer.events), list(explorer.events))
+
+    def test_start_still_not_reachable_is_abgebrochen(self):
+        explorer = self.way_home_blocked_robot(every_time=True)     # die Wand kommt nach jeder Freigabe wieder
         explorer.run()
         self.assertTrue(explorer.mode.startswith("abgebrochen:"), explorer.mode)
         self.assertIn("Start nicht erreicht", explorer.mode)
+
+    def test_unreachable_target_is_skipped_not_aborted(self):
+        explorer = Explorer(SimRobot(self.corridor(), time_limit_s=NO_LIMIT), time_limit_s=NO_LIMIT)
+        explorer.maze.mark_visited((0, 0), TileType.NORMAL)
+        explorer.maze.mark_visited((5, 5), TileType.NORMAL)         # Insel ohne Verbindung zum Roboter
+        explorer.maze.set_wall((5, 5), Dir.N, False)
+        explorer._explore()
+        self.assertEqual(explorer.mode, "fertig")
+        self.assertEqual(explorer.skipped, {(5, 6)})
+        self.assertTrue(any("übersprungen" in e for e in explorer.events), list(explorer.events))
 
     def test_detected_black_on_visited_silver_is_contradiction(self):
         from navigation.robot_interface import MoveResult, MoveStatus

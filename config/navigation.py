@@ -56,6 +56,7 @@ WALL_AFTER_BLOCKED = 2          # so oft "blockiert" auf einer bekannt offenen K
 LOCATE_MISMATCH = 2          # so viele bekannte Kanten einer besuchten Kachel widersprechen der Messung: Position ist verdächtig (Wandmuster-Abgleich)
 LOCATE_RADIUS = 2            # nur besuchte Kacheln bis so viele Kacheln (Manhattan) von der angenommenen Position kommen in Frage
 LOCATE_MIN_EDGES = 2         # die passende Kachel braucht mindestens so viele bekannte Kanten (sonst zu wenig Beleg)
+RELAX_MEASURED_MAX = 3          # kein Weg mehr: eine Wand auf einer Kante, über die er gefahren ist, wird so oft (je Kante) als Messfehler wieder freigegeben
 WALL_VOTE_HARD = 3              # Stimmen pro Kante: Messung Wand +1, offen -1, begrenzt auf +-3, harte Setzung (blockiert) = +-3
 
 # --- Hindernisse (Dosen u.ä., Regel 4.4.2), Plan plaene/hindernisse_dosen.md ---
