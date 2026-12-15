@@ -17,12 +17,12 @@ CAM_EDGE_SLANT = 0.30      # Wandkanten: größte Schräge (Pixel in x je Bildze
 CAM_BLUR_LAPVAR = 2.5      # darunter ist das Bild unscharf (Varianz des Laplace-Bildes): keine Linien und Kanten melden
 CAM_LINE_TOL_PX = 3.0       # so weit darf ein Punkt von der Boden/Wand-Linie weg sein und zählt noch
 CAM_LINE_MIN_SPAN = 0.25    # eine Linie muss so viel der Bildbreite überspannen
-CAM_RECORD_MODE = "debug"   # Bilder im Lauf aufzeichnen: "debug" = Rohbilder in voller Auflösung, "normal" = wie CAM_SIZE, "aus"
+CAM_RECORD_MODE = "normal"   # Bilder im Lauf aufzeichnen: "debug" = Rohbilder in voller Auflösung, "normal" = wie CAM_SIZE, "aus"
 CAM_DEBUG_SIZE = (2592, 1944)   # volle Auflösung vom Sensor (OV5647), im Modus "debug"
 CAM_DEBUG_FPS = 1.0         # Bilder pro Sekunde im Modus "debug" (ca. 480 pro 8-Minuten-Lauf)
 CAM_DEBUG_QUALITY = 92      # JPEG-Qualität im Modus "debug"
-CAM_REC_FPS = 5.0           # Bilder pro Sekunde im Modus "normal"
-CAM_REC_QUALITY = 80        # JPEG-Qualität im Modus "normal"
+CAM_REC_FPS = 15.0          # Bilder pro Sekunde im Modus "normal"
+CAM_REC_QUALITY = 90        # JPEG-Qualität im Modus "normal"
 CAM_REC_CHECK_EVERY = 50    # alle so viele Bilder den freien Platz prüfen
 CAM_REC_QUEUE_MAX = 3       # mehr Bilder warten aufs Schreiben: weitere werden verworfen (gezählt), die Fahrt hat Vorrang
 CAM_RETRY_S = 2.0           # Kamera fehlt oder ist ausgefallen: so oft neu versuchen
@@ -31,7 +31,7 @@ CAM_START_S = 20.0          # so lange darf der Kamera-Prozess zum Starten brauc
 CAM_REC_MIN_FREE_MB = 2000  # weniger Platz frei auf der Karte: nicht (mehr) aufzeichnen, Warnung
 CAM_MOTION_MIN = 1.5        # mittlere Bildänderung (0-255) ab der "bewegt sich" gilt
 # Kamera als Bewegungssinn (Plan plaene/kamera_fahrverhalten, Stufen S1-S3, Beschreibung in docs/projekt/sensoren.md)
-CAM_ASSIST = 0              # 0 = aus (wie ohne Kamera, nichts neu aufgezeichnet), 1 = Prüfer läuft mit und meldet (Spur "bewegung_urteil"),
+CAM_ASSIST = 1              # 0 = aus (wie ohne Kamera, nichts neu aufgezeichnet), 1 = Prüfer läuft mit und meldet (Spur "bewegung_urteil"),
                             # 2 = "festgefahren" löst den vorhandenen Rückzug früher aus. 3 (neue Rückzugsarten) ist noch nicht gebaut
 CAM_RATE_WINDOW_S = 0.2     # Fenster, über das die Raten (Encoder, Gyro, Kamera) für den Prüfer gemittelt werden
 CAM_STALE_POLLS = 200       # so viele Abfragen in Folge ohne neue Probe: Kamera schweigt, Prüfer fängt neu an und behauptet nichts
