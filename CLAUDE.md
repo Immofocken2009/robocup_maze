@@ -50,7 +50,7 @@
      Python-Modul in `web/`; Tests je Modul eine Datei, gemeinsame Nachbauten in `tests/fakes.py`. Wer eine Funktion in ein anderes
      Modul verschiebt, lässt den Namen am alten Ort importierbar (Re-Export mit `# noqa: F401`), damit andere Agenten nichts anpassen müssen.
    - **Jeder Agent prüft selbst:** `python3 -m pyflakes <seine Dateien>` und die Tests seines Moduls (`python3 -m unittest tests.test_xyz`);
-     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 567 Tests, ca. 30 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 110 s) und bei
+     die Hauptsitzung lässt danach die ganze Suite laufen (`python3 -m tests.parallel`, 573 Tests, ca. 30 s auf 4 Kernen; nacheinander `python3 -m unittest discover -s tests` ca. 110 s) und bei
      Änderungen an `web/` den Browser-Test (siehe Befehle). Die Tests laufen auch ohne Pi: `brickpi3`, `lgpio`, `smbus2` werden
      optional importiert (fehlen sie, schlägt erst das Anlegen der Hardware-Objekte fehl, auf dem Pi ändert sich nichts).
    - **Nachrechnen bleibt 1:1:** Reihenfolge und Inhalt der Hardware-Aufrufe (`clock`, `motors`, `us`, `color`) und der `trace`-Aufrufe
@@ -201,7 +201,7 @@ robocup/
 │                          #   cam_experiment.py + cam_scenarios/ (Versuchswerkzeug für die Kamera-Session, Plan plaene/kamera_fahrverhalten; nie am Roboter gelaufen)
 ├── tests/                 # automatische Tests (unittest), je Modul eine Datei:
 │                          #   fakes.py (nachgebaute Hardware und SimClock, kein Testmodul), parallel.py (alle Tests parallel starten,
-│                          #   kein Testmodul), test_robot.py (RealRobot: vorwärts, Taster,
+│                          #   kein Testmodul), test_robot.py (RealRobot: vorwärts, Taster, test_sidestep.py = Seitenversatz,
 │                          #   Einstellungen, blind), test_steering.py, test_centering.py, test_hardware.py (Motors.float,
 │                          #   Kalibrierprogramme, call.py), test_run_log.py, test_recordings.py, test_network.py, test_annotations.py,
 │                          #   test_vision.py, test_vision_ego.py, test_motion_judge.py, test_vision_link.py, test_sim_camera.py, test_cam_experiment.py, test_gyro.py, test_sim_hardware.py, test_explorer.py, test_pathfinding.py, test_maze_map.py, test_maze_generator.py, test_obstacles.py, test_fan.py

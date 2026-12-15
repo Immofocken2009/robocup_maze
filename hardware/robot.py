@@ -657,6 +657,24 @@ class RealRobot(RobotInterface):
                         stop_at = last_grid
                         front_hist.append((base, front))
                     self.trace("neu_gemessen", vorne=front, halt_bei=stop_at)
+                    # Seitenversatz: rutscht er vorne, obwohl vor ihm nichts Sichtbares steht (dünne Kante, Wandende), nicht wieder dieselbe
+                    # Linie, sondern 90° zur freieren Seite, SIDESTEP_CM fahren, zurückdrehen (statt der Wegdrehung dieses Rückzugs)
+                    if config.SIDESTEP_ASSIST and not touching and (front is None or front >= config.SIDESTEP_FAR_ECHO_CM):
+                        left, right = self.us.median_fast("left"), self.us.median_fast("right")
+                        pick = [(v, s) for v, s in ((left, "left"), (right, "right"))
+                                if v is not None and v >= config.SIDESTEP_MIN_SIDE_CM]
+                        if pick:
+                            side = max(pick)[1]
+                            self.trace("seitenversatz", seite=side, cm=config.SIDESTEP_CM, front=front, links=left, rechts=right)
+                            self.set_action("Seitenversatz", f"{'links' if side == 'left' else 'rechts'}, {config.SIDESTEP_CM:.1f} cm")
+                            if abs(retry_angle) >= 0.5:
+                                self._rotate(-retry_angle)      # die Wegdrehung dieses Rückzugs zurück: Versatz im rechten Winkel zur Fahrtlinie
+                                retry_angle = 0.0
+                            turn90 = -90.0 if side == "left" else 90.0
+                            self._rotate(turn90)
+                            self.drive_cm(config.SIDESTEP_CM)
+                            self._rotate(-turn90)
+                            l0, r0 = self.encoders          # der Versatz zählt nicht als Fahrt
                 herr = self._steer_heading()
                 for side in ("left", "right"):
                     cm = self.us.measure(side)
