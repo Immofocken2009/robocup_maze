@@ -152,6 +152,11 @@ CONTACT_MAX_TRIES = 2           # so oft pro Fahrt zurücksetzen (2 Rückzüge =
                                 # als Wand melden). 1. Rückzug: CONTACT_BACK_CM zurück und CONTACT_ANGLE_DEG wegdrehen. 2. Rückzug: ganz zurück
                                 # zur sicheren Stelle (Fahrtbeginn), neu messen, anders wegdrehen (Läufe 2026-11-17: dreimal gleich zurück und
                                 # dieselbe Linie nochmal)
+SIDESTEP_ASSIST = True          # Rutscht vorne beim 2. Rückzug, obwohl das Echo vorne weit ist (dünne Kante/Wandende, die der Ultraschall nicht sieht, Lauf 2026-12-15):
+                                # nicht wieder dieselbe Linie, sondern seitlich versetzt anfahren. False = Verhalten wie vorher
+SIDESTEP_FAR_ECHO_CM = 40.0     # "Echo weit": Abstand vorne an der sicheren Stelle mindestens so groß (oder kein Echo): vor ihm steht keine sichtbare Wand
+SIDESTEP_CM = 3.5               # so weit seitlich versetzen (90° zur freieren Seite drehen, so weit fahren, zurückdrehen)
+SIDESTEP_MIN_SIDE_CM = 12.0     # Seitenwert dieser Seite mindestens so groß (sonst kein Platz, oder Sensor ohne Echo: nicht versetzen)
 RETRY_FIRST_TURN = -1           # Seite unbekannt (Rutschen vorne, kein Fortschritt): 1. Versuch dreht nach links (-1), 2. nach rechts.
                                 # Die rechte Kette driftet nach rechts (MOTOR_TRIM_RIGHT noch nicht eingemessen), rechts vorne ist er hängen geblieben
 FORWARD_STOP_LEAD_CM = 0.7      # Vorwärts: so viele cm vor dem Haltepunkt abschalten (Nachlauf durch Latenz + Ausrollen). Echte Läufe 2026-12-01: Ankunft im Mittel 0,6 cm zu weit vorne
