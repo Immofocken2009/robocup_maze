@@ -131,6 +131,7 @@ robocup/
 │   ├── navigation.py      #   Regeln und Punkte, Gefahrenzone, Zeiten und Heimweg, Wegplanung, Wandmuster-Abgleich, Zufallslabyrinth
 │   ├── kamera.py          #   Kamera vorne, Aufzeichnung, CAM_ASSIST
 │   └── programm.py        #   Webseite, Netzwerk, Lüfter, Roboterprogramm, verschlüsselte Aufzeichnungen
+├── LICENSE                # MIT-Lizenz für den eigenen Code; gilt nicht für fremde Inhalte (docs/quellen/: CC BY-NC-SA 4.0, docs/recherche/rohdaten/: fremde Felddaten)
 ├── main.py                # Einstieg des Roboterprogramms (systemd): RobotProgram mit Hardware-Anlegen (_init_hardware/_init_buttons bleiben hier, die Tests patchen `main.Motors` u.a.), main()
 ├── program/               # Roboterprogramm in Teilen (seit 2026-12-06):
 │   ├── competition.py     #   competition(): der Wettkampflauf bis zum Ende, STATUS_TEXT (auch für tools/replay_run.py)
